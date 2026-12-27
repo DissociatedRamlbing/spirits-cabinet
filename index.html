@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spirits cabinet</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Spirits">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#1f5a43">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<link rel="manifest" href="manifest.json">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,500;6..96,700&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: a bottle-glass green cabinet; Didone label type up top, photo cards shelved by spirit type. */
+:root{--bg:#e6ece7;--surface:#f6f9f6;--ink:#13211b;--muted:#5b6b63;--line:#c3cfc7;--accent:#1f5a43;--amber:#b06f12;--danger:#a3321f;
+--display:"Bodoni Moda","Didot","Bodoni MT",Georgia,serif;--body:"Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0e1613;--surface:#17221d;--ink:#e4ece6;--muted:#93a39a;--line:#2b3a33;--accent:#7fc7a4;--amber:#e3a542;--danger:#ef8a76}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0e1613;--surface:#17221d;--ink:#e4ece6;--muted:#93a39a;--line:#2b3a33;--accent:#7fc7a4;--amber:#e3a542;--danger:#ef8a76}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:400 16px/1.45 var(--body);padding:0 16px 96px;max-width:980px;margin:0 auto}
+button,input,select,textarea{font:inherit;color:inherit}
+html{touch-action:manipulation}
+.build{position:absolute;top:8px;right:16px;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+body{position:relative}
+:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+img{max-width:100%}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.mast{padding:22px 0 14px;border-bottom:3px double var(--line)}
+.mast h1{font:700 clamp(34px,10vw,56px)/.95 var(--display);letter-spacing:-.01em;margin:0;text-wrap:balance}
+.mast p{margin:6px 0 0;color:var(--muted);font-size:14px;letter-spacing:.14em;text-transform:uppercase}
+.tally{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0 0}
+.tally div{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:8px 10px;min-width:0}
+.tally b{display:block;font:700 22px/1.1 var(--display);font-variant-numeric:tabular-nums}
+.tally span{font-size:12px;color:var(--muted)}
+.note{margin:12px 0 0;padding:10px 12px;border-left:3px solid var(--amber);background:var(--surface);font-size:14px}
+.note[hidden]{display:none}
+</style>
+<span class="build" id="build"></span>
+<header class="mast">
+  <h1>Spirits cabinet</h1>
+  <p>Inventory, purchases, ratings</p>
+  <div class="tally">
+    <div><b id="t-bottles"></b><span>bottles on hand</span></div>
+    <div><b id="t-spent"></b><span>spent in total</span></div>
+    <div><b id="t-rating"></b><span>average rating</span></div>
+  </div>
+  <div class="note" id="note" role="status" hidden></div>
+</header>
+
+<style>
+.tools{display:flex;gap:8px;margin:14px 0 10px;flex-wrap:wrap}
+.tools input,.tools select{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:10px 12px;min-width:0}
+.tools input{flex:1 1 160px}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;border:1px solid var(--line);background:transparent;border-radius:999px;padding:7px 12px;font-size:14px;cursor:pointer;white-space:nowrap}
+.chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}
+.chip small{opacity:.7;margin-left:4px;font-variant-numeric:tabular-nums}
+</style>
+<div class="tools">
+  <input id="q" type="search" placeholder="Search name, producer, notes" aria-label="Search bottles">
+  <select id="sort" aria-label="Sort bottles">
+    <option value="name">Name A to Z</option>
+    <option value="rating">Highest rated</option>
+    <option value="price">Highest price paid</option>
+    <option value="new">Recently added</option>
+  </select>
+</div>
+<div class="chips" id="chips" aria-label="Filter by type"></div>
+
+<style>
+.shelf{margin-top:18px}
+.shelf h2{font:500 22px/1.1 var(--display);margin:0 0 10px;display:flex;align-items:baseline;gap:8px}
+.shelf h2::after{content:"";flex:1;border-top:1px solid var(--line);transform:translateY(-4px)}
+.shelf h2 small{font:400 13px var(--body);color:var(--muted);font-variant-numeric:tabular-nums}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.card{display:flex;flex-direction:column;text-align:left;padding:0;background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden;cursor:pointer;min-width:0}
+button.card:hover{border-color:var(--accent)}
+.photo{position:relative;aspect-ratio:3/4;background:linear-gradient(160deg,var(--line),var(--bg));display:grid;place-items:center}
+.photo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.photo svg{width:38%;fill:var(--muted);opacity:.45}
+.badge{position:absolute;top:8px;right:8px;background:var(--ink);color:var(--bg);border-radius:999px;padding:2px 8px;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
+.badge.out{background:var(--surface);color:var(--muted);border:1px solid var(--line)}
+.badge.eg{left:8px;right:auto;background:var(--amber);color:#fff}
+.meta{padding:9px 10px 11px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.meta b{font-weight:600;line-height:1.2;overflow-wrap:anywhere}
+.meta .prod{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.meta .row{display:flex;justify-content:space-between;gap:6px;align-items:baseline;margin-top:4px;font-size:14px}
+.stars{color:var(--amber);letter-spacing:1px;white-space:nowrap}
+.stars i{font-style:normal;color:var(--line)}
+.price{font-variant-numeric:tabular-nums;color:var(--muted)}
+.empty{margin:22px 0 4px;color:var(--muted)}
+.fab{position:fixed;right:16px;bottom:18px;z-index:5;background:var(--accent);color:var(--bg);border:0;border-radius:999px;padding:14px 20px;font-weight:600;font-size:16px;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.25)}
+.fab[disabled]{opacity:.5}
+</style>
+<main id="shelves"></main>
+<button class="fab" id="add" type="button">+ Add bottle</button>
+
+<style>
+.sheet{position:fixed;inset:0;padding-top:env(safe-area-inset-top);z-index:10;background:var(--bg);overflow:auto;padding:0 16px 32px}
+.sheet[hidden]{display:none}
+.sheet .in{max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+.bar{position:sticky;top:0;background:var(--bg);display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 0;border-bottom:1px solid var(--line);z-index:1}
+.bar h2{font:700 24px var(--display);margin:0}
+.btn{border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:10px 14px;cursor:pointer}
+.btn.go{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}
+.btn.del{color:var(--danger);border-color:var(--danger);background:transparent}
+.btn[disabled]{opacity:.5}
+.shot{position:relative;aspect-ratio:4/3;border:1px dashed var(--line);border-radius:8px;background:var(--surface);display:grid;place-items:center;overflow:hidden;cursor:pointer;color:var(--muted);text-align:center}
+.shot img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:var(--surface)}
+.shot span{position:relative;background:var(--surface);padding:6px 10px;border-radius:6px;border:1px solid var(--line);font-size:14px}
+.shot input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.f{display:flex;flex-direction:column;gap:4px;min-width:0}
+.f label,.lab{font-size:13px;color:var(--muted);letter-spacing:.04em}
+.f input,.f select,.f textarea{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:10px 12px;width:100%;min-width:0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.rate{display:flex;gap:2px}
+.rate button{background:none;border:0;font-size:34px;line-height:1;padding:2px 4px;color:var(--line);cursor:pointer}
+.rate button.on{color:var(--amber)}
+.step{display:flex;gap:6px;align-items:center}
+.step button{width:44px;height:44px;border:1px solid var(--line);background:var(--surface);border-radius:6px;font-size:20px;cursor:pointer}
+.step input{text-align:center;font-variant-numeric:tabular-nums}
+.buys{border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:10px 12px;display:flex;flex-direction:column;gap:10px}
+.buys h3{font:500 19px var(--display);margin:0}
+.buy{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;font-size:14px;border-bottom:1px solid var(--line);padding-bottom:8px}
+.buy span:first-child{overflow-wrap:anywhere}
+.buy em{font-style:normal;font-variant-numeric:tabular-nums;font-weight:600}
+.buy button{border:0;background:none;color:var(--muted);font-size:20px;cursor:pointer;padding:4px 8px}
+.err{color:var(--danger);font-size:14px;margin:0}
+.err:empty{display:none}
+.hint{font-size:13px;color:var(--muted);margin:0}
+</style>
+<section class="sheet" id="sheet" hidden aria-labelledby="sheet-title">
+  <div class="in">
+    <div class="bar">
+      <button class="btn" id="cancel" type="button">Cancel</button>
+      <h2 id="sheet-title">New bottle</h2>
+      <button class="btn go" id="save" type="button">Save</button>
+    </div>
+    <p class="err" id="err" role="alert"></p>
+    <label class="shot" id="shot">
+      <img id="shot-img" alt="" hidden>
+      <span id="shot-text">Take or choose a photo</span>
+      <input id="f-photo" type="file" accept="image/*" aria-label="Bottle photo">
+    </label>
+    <div class="f"><label for="f-name">Name</label><input id="f-name" autocomplete="off" placeholder="e.g. 12 year single malt"></div>
+    <div class="two">
+      <div class="f"><label for="f-type">Type</label><select id="f-type"></select></div>
+      <div class="f"><label for="f-producer">Distillery or producer</label><input id="f-producer" autocomplete="off"></div>
+    </div>
+    <div class="two">
+      <div class="f"><label for="f-age">Age or vintage</label><input id="f-age" autocomplete="off" placeholder="12 yr, 2015, NAS"></div>
+      <div class="f"><label for="f-abv">ABV %</label><input id="f-abv" inputmode="decimal" autocomplete="off" placeholder="46"></div>
+    </div>
+    <div class="two">
+      <div class="f"><span class="lab" id="rate-lab">Your rating</span><div class="rate" id="rate" role="group" aria-labelledby="rate-lab"></div></div>
+      <div class="f"><label for="f-onhand">Bottles on hand</label>
+        <div class="step"><button type="button" id="minus" aria-label="One fewer">−</button><input id="f-onhand" inputmode="numeric" value="1"><button type="button" id="plus" aria-label="One more">+</button></div></div>
+    </div>
+    <div class="f"><label for="f-notes">Tasting notes</label><textarea id="f-notes" rows="3"></textarea></div>
+    <div class="buys">
+      <h3>Purchases</h3>
+      <div id="buy-list"></div>
+      <div class="two">
+        <div class="f"><label for="p-date">Date</label><input id="p-date" type="date"></div>
+        <div class="f"><label for="p-price">Price per bottle ($)</label><input id="p-price" inputmode="decimal" placeholder="0.00"></div>
+      </div>
+      <div class="two">
+        <div class="f"><label for="p-store">Store</label><input id="p-store" autocomplete="off"></div>
+        <div class="f"><label for="p-qty">Bottles bought</label><input id="p-qty" inputmode="numeric" value="1"></div>
+      </div>
+      <button class="btn" id="p-add" type="button">Add this purchase</button>
+      <p class="hint">Adding a purchase also raises bottles on hand by the number bought. Nothing is stored until you press Save.</p>
+    </div>
+    <button class="btn del" id="del" type="button" hidden>Delete bottle</button>
+  </div>
+</section>
+
+<script>
+const TYPES=["Bourbon","Rye","Scotch","Irish whiskey","Japanese whisky","Other whiskey","Tequila","Mezcal","Rum","Cognac & brandy","Gin","Vodka","Liqueur & amaro","Other"];
+const EXAMPLES=[
+  {name:"12 year single malt",producer:"Example distillery",type:"Scotch",rating:4,onHand:1,purchases:[{price:68,qty:1,date:"2026-01-01"}]},
+  {name:"Small batch bourbon",producer:"Example distillery",type:"Bourbon",rating:5,onHand:2,purchases:[{price:54,qty:2,date:"2026-01-01"}]},
+  {name:"Añejo tequila",producer:"Example distillery",type:"Tequila",rating:3,onHand:0,purchases:[{price:79,qty:1,date:"2026-01-01"}]}
+];
+const BOTTLE='<svg viewBox="0 0 40 100" aria-hidden="true"><path d="M15 0h10v6h-1v20c0 6 9 9 9 20v48a6 6 0 0 1-6 6H13a6 6 0 0 1-6-6V46c0-11 9-14 9-20V6h-1z"/></svg>';
+const $=id=>document.getElementById(id);
+const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:n%1?2:0}).format(n);
+const num=(v,d=0)=>{const n=parseFloat(String(v).replace(/[^0-9.]/g,""));return isFinite(n)?n:d};
+function h(tag,props,...kids){const e=document.createElement(tag);for(const k in props||{}){if(k==="class")e.className=props[k];else if(k in e)e[k]=props[k];else e.setAttribute(k,props[k])}for(const c of kids)if(c!=null)e.append(c);return e}
+
+const BUILD="b1";
+const SB="https://fshrvjskhmxaacswnjax.supabase.co";
+const KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZzaHJ2anNraG14YWFjc3duamF4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1MjczMDYsImV4cCI6MjExMjEwMzMwNn0.3lcj948hBzt6yJ57_u0WLwyYz5Kj8D6jduBbp3TKH_Y";
+const BUCKET="spirits-photos",CACHE="spirits-cabinet-cache-v1";
+const HDR={apikey:KEY,Authorization:"Bearer "+KEY};
+const photoUrl=path=>SB+"/storage/v1/object/public/"+BUCKET+"/"+encodeURIComponent(path);
+async function api(path,opt={}){
+  const r=await fetch(SB+path,{...opt,headers:{...HDR,...(opt.headers||{})}});
+  if(!r.ok){let m="";try{m=(await r.json()).message||""}catch{}throw new Error(m||("HTTP "+r.status))}
+  return r.status===204?null:r.json().catch(()=>null);
+}
+const fromRow=r=>({id:r.id,name:r.name,producer:r.producer,type:r.type,age:r.age,abv:r.abv,onHand:r.on_hand,rating:r.rating,notes:r.notes,photoId:r.photo_path,purchases:r.purchases||[],createdAt:Date.parse(r.created_at)||0});
+async function refresh(){
+  try{const rows=await api("/rest/v1/sc_bottles?select=*");bottles=rows.map(fromRow);loaded=true;failed=false;note("");
+    try{localStorage.setItem(CACHE,JSON.stringify(bottles))}catch{}}
+  catch(e){if(!loaded){failed=!bottles.length;note(bottles.length?"Can't reach the server. Showing the last saved copy; it may be out of date.":"Can't reach the server ("+e.message+"). Check your connection, then reopen the app.")}}
+  render();
+}
+let bottles=[],loaded=false,failed=false;
+const ui={q:"",type:"All",sort:"name"};
+let draft=null; // {id, rating, purchases, photoId}
+let pendingBlob=null,previewUrl=null,saving=false;
+
+function note(text){$("note").textContent=text;$("note").hidden=!text}
+const lastBuy=b=>[...(b.purchases||[])].sort((x,y)=>String(y.date).localeCompare(String(x.date)))[0];
+const spent=b=>(b.purchases||[]).reduce((s,p)=>s+num(p.price)*num(p.qty,1),0);
+function stars(n){const s=h("span",{class:"stars"});s.setAttribute("aria-label",n?n+" of 5 stars":"Not rated");s.append("★".repeat(n||0));if((n||0)<5)s.append(h("i",null,"★".repeat(5-(n||0))));return s}
+
+function card(b,example){
+  const photo=h("div",{class:"photo"});
+  if(b.photoId)photo.append(h("img",{src:photoUrl(b.photoId),alt:"",loading:"lazy"}));else photo.innerHTML=BOTTLE;
+  const n=num(b.onHand);
+  photo.append(h("span",{class:"badge"+(n?"":" out")},n?"×"+n:"Finished"));
+  if(example)photo.append(h("span",{class:"badge eg"},"Example"));
+  const lb=lastBuy(b);
+  const meta=h("div",{class:"meta"},h("b",null,b.name||"Untitled"),h("span",{class:"prod"},[b.producer,b.age].filter(Boolean).join(" · ")),
+    h("div",{class:"row"},stars(b.rating),h("span",{class:"price"},lb&&num(lb.price)?money(num(lb.price)):"")));
+  if(example)return h("div",{class:"card"},photo,meta);
+  const c=h("button",{class:"card",type:"button"},photo,meta);
+  c.addEventListener("click",()=>openSheet(b));
+  return c;
+}
+
+function render(){
+  const list=bottles;
+  const onHand=list.reduce((s,b)=>s+num(b.onHand),0),total=list.reduce((s,b)=>s+spent(b),0),rated=list.filter(b=>b.rating);
+  $("t-bottles").textContent=loaded?onHand:"–";
+  $("t-spent").textContent=loaded?money(total):"–";
+  $("t-rating").textContent=rated.length?(rated.reduce((s,b)=>s+b.rating,0)/rated.length).toFixed(1)+" ★":"–";
+  const counts={};for(const b of list)counts[b.type]=(counts[b.type]||0)+1;
+  const chips=$("chips");chips.textContent="";
+  const used=["All",...TYPES.filter(t=>counts[t]),...Object.keys(counts).filter(t=>!TYPES.includes(t))];
+  if(!used.includes(ui.type))ui.type="All";
+  for(const t of used){const c=h("button",{class:"chip",type:"button"},t,h("small",null,String(t==="All"?list.length:counts[t])));c.setAttribute("aria-pressed",String(ui.type===t));c.addEventListener("click",()=>{ui.type=t;render()});chips.append(c)}
+  const q=ui.q.trim().toLowerCase();
+  let shown=list.filter(b=>(ui.type==="All"||b.type===ui.type)&&(!q||[b.name,b.producer,b.notes,b.type,b.age].join(" ").toLowerCase().includes(q)));
+  const by={name:(a,b)=>String(a.name).localeCompare(String(b.name)),rating:(a,b)=>(b.rating||0)-(a.rating||0),
+    price:(a,b)=>num((lastBuy(b)||{}).price)-num((lastBuy(a)||{}).price),new:(a,b)=>(b.createdAt||0)-(a.createdAt||0)};
+  shown.sort(by[ui.sort]||by.name);
+  const main=$("shelves");main.textContent="";
+  if(!list.length){
+    if(failed)return;
+    if(!loaded){main.append(h("p",{class:"empty"},"Loading your collection…"));return}
+    main.append(h("p",{class:"empty"},"Your cabinet is empty. These three are examples of how bottles will look; they disappear once you add your first."));
+    const g=h("div",{class:"grid"});EXAMPLES.forEach(b=>g.append(card(b,true)));main.append(g);return;
+  }
+  if(!shown.length){main.append(h("p",{class:"empty"},"No bottles match that search."));return}
+  const groups=[...TYPES,...Object.keys(counts).filter(t=>!TYPES.includes(t))];
+  for(const t of groups){const items=shown.filter(b=>b.type===t);if(!items.length)continue;
+    const g=h("div",{class:"grid"});items.forEach(b=>g.append(card(b)));
+    main.append(h("section",{class:"shelf"},h("h2",null,t,h("small",null,items.length+(items.length===1?" bottle":" bottles"))),g))}
+}
+
+/* ---------- edit sheet ---------- */
+function drawRate(){const r=$("rate");r.textContent="";for(let i=1;i<=5;i++){const b=h("button",{type:"button",class:i<=draft.rating?"on":""},"★");b.setAttribute("aria-label",i+(i===1?" star":" stars"));b.setAttribute("aria-pressed",String(i<=draft.rating));b.addEventListener("click",()=>{draft.rating=draft.rating===i?0:i;drawRate()});r.append(b)}}
+function drawBuys(){const l=$("buy-list");l.textContent="";
+  if(!draft.purchases.length){l.append(h("p",{class:"hint"},"No purchases logged yet."));return}
+  [...draft.purchases].sort((a,b)=>String(b.date).localeCompare(String(a.date))).forEach(p=>{
+    const x=h("button",{type:"button"},"×");x.setAttribute("aria-label","Remove this purchase");
+    x.addEventListener("click",()=>{draft.purchases=draft.purchases.filter(o=>o!==p);drawBuys()});
+    l.append(h("div",{class:"buy"},h("span",null,[p.date||"No date",p.store,num(p.qty,1)>1?num(p.qty,1)+" bottles":""].filter(Boolean).join(" · ")),h("em",null,money(num(p.price))),x))})}
+function setPreview(src){const i=$("shot-img");if(src){i.src=src;i.hidden=false;$("shot-text").textContent="Change photo"}else{i.removeAttribute("src");i.hidden=true;$("shot-text").textContent="Take or choose a photo"}}
+function openSheet(b,restored){
+  draft={id:b&&b.id||null,rating:b&&b.rating||0,purchases:(b&&b.purchases||[]).map(p=>({...p})),photoId:b&&b.photoId||null,createdAt:b&&b.createdAt||null};
+  pendingBlob=null;if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null}
+  $("sheet-title").textContent=draft.id?"Edit bottle":"New bottle";
+  $("f-name").value=b&&b.name||"";$("f-producer").value=b&&b.producer||"";$("f-type").value=b&&TYPES.includes(b.type)?b.type:(ui.type!=="All"&&TYPES.includes(ui.type)?ui.type:TYPES[0]);
+  $("f-age").value=b&&b.age||"";$("f-abv").value=b&&b.abv||"";$("f-onhand").value=b?num(b.onHand):1;$("f-notes").value=b&&b.notes||"";
+  $("p-date").value=new Date().toLocaleDateString("en-CA");$("p-price").value="";$("p-store").value="";$("p-qty").value=1;$("f-photo").value="";
+  setPreview(draft.photoId?photoUrl(draft.photoId):null);
+  $("err").textContent="";
+  $("del").hidden=!draft.id;$("del").textContent="Delete bottle";delArmed=false;
+  drawRate();drawBuys();$("sheet").hidden=false;$("sheet").scrollTop=0;document.body.style.overflow="hidden";
+  if(!restored)$("cancel").focus();
+}
+function closeSheet(){$("sheet").hidden=true;document.body.style.overflow="";draft=null;pendingBlob=null}
+function fields(){return{name:$("f-name").value.trim(),producer:$("f-producer").value.trim(),type:$("f-type").value,age:$("f-age").value.trim(),abv:$("f-abv").value.trim(),onHand:Math.max(0,Math.round(num($("f-onhand").value))),notes:$("f-notes").value.trim()}}
+
+async function shrink(file){
+  const url=URL.createObjectURL(file);
+  try{const img=new Image();await new Promise((ok,no)=>{img.onload=ok;img.onerror=no;img.src=url});
+    const k=Math.min(1,1200/Math.max(img.naturalWidth,img.naturalHeight));const c=document.createElement("canvas");
+    c.width=Math.round(img.naturalWidth*k);c.height=Math.round(img.naturalHeight*k);c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+    return await new Promise(ok=>c.toBlob(ok,"image/jpeg",.82))}finally{URL.revokeObjectURL(url)}
+}
+$("f-photo").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;
+  try{pendingBlob=await shrink(f);if(!pendingBlob)throw 0;if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=URL.createObjectURL(pendingBlob);setPreview(previewUrl)}
+  catch{pendingBlob=null;$("err").textContent="That photo couldn't be read. Try a JPEG or PNG."}});
+$("minus").addEventListener("click",()=>{$("f-onhand").value=Math.max(0,Math.round(num($("f-onhand").value))-1)});
+$("plus").addEventListener("click",()=>{$("f-onhand").value=Math.round(num($("f-onhand").value))+1});
+$("p-add").addEventListener("click",()=>{const price=num($("p-price").value,NaN);
+  if(!isFinite(price)){$("err").textContent="Enter the price per bottle before adding the purchase.";$("p-price").focus();return}
+  const qty=Math.max(1,Math.round(num($("p-qty").value,1)));
+  draft.purchases.push({id:Date.now().toString(36),date:$("p-date").value,store:$("p-store").value.trim(),price,qty});
+  $("f-onhand").value=Math.round(num($("f-onhand").value))+qty;$("p-price").value="";$("p-store").value="";$("p-qty").value=1;$("err").textContent="";drawBuys()});
+$("cancel").addEventListener("click",closeSheet);
+$("add").addEventListener("click",()=>openSheet(null));
+
+function explain(e){return "That didn't save ("+((e&&e.message)||"unknown error")+"). Check your connection and try again."}
+$("save").addEventListener("click",async()=>{
+  if(saving||!draft)return;const f=fields();
+  if(!f.name){$("err").textContent="Give the bottle a name.";$("f-name").focus();return}
+  saving=true;$("save").disabled=true;$("save").textContent="Saving…";$("err").textContent="";
+  try{
+    let oldPhoto=null,photoId=draft.photoId;
+    if(pendingBlob){const path=Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8)+".jpg";
+      await api("/storage/v1/object/"+BUCKET+"/"+path,{method:"POST",headers:{"Content-Type":"image/jpeg"},body:pendingBlob});oldPhoto=photoId;photoId=path}
+    const row={name:f.name,producer:f.producer,type:f.type,age:f.age,abv:f.abv,on_hand:f.onHand,rating:draft.rating,notes:f.notes,photo_path:photoId||null,purchases:draft.purchases,updated_at:new Date().toISOString()};
+    if(draft.id)await api("/rest/v1/sc_bottles?id=eq."+draft.id,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(row)});
+    else await api("/rest/v1/sc_bottles",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(row)});
+    if(oldPhoto&&oldPhoto!==photoId)api("/storage/v1/object/"+BUCKET+"/"+oldPhoto,{method:"DELETE"}).catch(()=>{});
+    await refresh();
+    closeSheet();
+  }catch(e){$("err").textContent=explain(e);$("sheet").scrollTop=0}
+  finally{saving=false;$("save").disabled=false;$("save").textContent="Save"}
+});
+let delArmed=false,delTimer=0;
+$("del").addEventListener("click",async()=>{
+  if(!draft||!draft.id||saving)return;
+  if(!delArmed){delArmed=true;$("del").textContent="Tap again to delete this bottle and its photo for good";clearTimeout(delTimer);delTimer=setTimeout(()=>{delArmed=false;$("del").textContent="Delete bottle"},5000);return}
+  clearTimeout(delTimer);saving=true;
+  try{const pid=draft.photoId;await api("/rest/v1/sc_bottles?id=eq."+draft.id,{method:"DELETE"});if(pid)api("/storage/v1/object/"+BUCKET+"/"+pid,{method:"DELETE"}).catch(()=>{});await refresh();closeSheet()}
+  catch(e){$("err").textContent=explain(e)}finally{saving=false}
+});
+
+/* ---------- boot ---------- */
+for(const t of TYPES)$("f-type").append(h("option",{value:t},t));
+$("q").addEventListener("input",e=>{ui.q=e.target.value;render()});
+$("sort").addEventListener("change",e=>{ui.sort=e.target.value;render()});
+
+$("build").textContent=BUILD;
+try{const c=JSON.parse(localStorage.getItem(CACHE)||"null");if(Array.isArray(c))bottles=c}catch{}
+render();refresh();
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!draft)refresh()});
+</script>
+</body>
+</html>
