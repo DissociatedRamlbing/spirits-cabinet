@@ -223,6 +223,7 @@ button.card:hover{border-color:var(--accent)}
     </div>
     <div class="barphoto" id="bar-photo"><img id="bar-img" alt="The photo being read" hidden></div>
     <p class="hint" id="bar-status" role="status"></p>
+    <p class="note" id="bar-net" role="status" hidden>Connection lost. Nothing is lost: the readers' answers are saved, and this screen will collect them as soon as the connection is back. Keep it open.</p>
     <div class="found" id="bar-list"></div>
   </div>
 </section>
@@ -240,7 +241,7 @@ const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",ma
 const num=(v,d=0)=>{const n=parseFloat(String(v).replace(/[^0-9.]/g,""));return isFinite(n)?n:d};
 function h(tag,props,...kids){const e=document.createElement(tag);for(const k in props||{}){if(k==="class")e.className=props[k];else if(k in e)e[k]=props[k];else e.setAttribute(k,props[k])}for(const c of kids)if(c!=null)e.append(c);return e}
 
-const BUILD="b10";
+const BUILD="b11";
 const SB="https://fshrvjskhmxaacswnjax.supabase.co";
 const KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZzaHJ2anNraG14YWFjc3duamF4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1MjczMDYsImV4cCI6MjExMjEwMzMwNn0.3lcj948hBzt6yJ57_u0WLwyYz5Kj8D6jduBbp3TKH_Y";
 const BUCKET="spirits-photos",CACHE="spirits-cabinet-cache-v1";
@@ -401,7 +402,8 @@ $("del").addEventListener("click",async()=>{
 /* ---------- bar pic ---------- */
 let barUrl=null,barRun=0;
 const START_MS=30000,POLL_MS=2500,POLL_TIMEOUT_MS=8000,MAX_MISSES=3;
-const LIMIT_MS=90000; // how long the app waits on any one reader
+const POLL_DOWN_MS=5000; // how often to check while the connection is down
+let barDown=0; // readers whose checks are failing right now
 const PER=5,AGENTS=6; // bottles per reader, and how many readers work at once
 const norm=t=>String(t||"").toLowerCase().replace(/[^a-z0-9]+/g,"");
 function barError(e){const c=e&&e.code;
@@ -410,7 +412,6 @@ function barError(e){const c=e&&e.code;
   if(c==="too_long")return "Even read in sections, this photo has more bottles than the reader can list. Take the bar in two or three closer shots.";
   if(c==="image_rejected"||c==="photo")return "That photo couldn't be read. Try a JPEG or PNG.";
   if(c==="connection")return "Couldn't reach the reader, or the connection dropped while it was working. Check your signal and try again.";
-  if(c==="timeout")return "The reader didn't finish within a minute and a half. Take the picture again.";
   if(c==="no_job")return "The reader lost track of this photo. Take the picture again.";
   if(c==="refused")return "The reader wouldn't describe that photo. Try another shot.";
   if(c)return "The reader had a problem on its side ("+c+"). Your photo and connection are fine. Try again in a minute.";
@@ -446,23 +447,26 @@ async function barPost(payload,ms){
   finally{clearTimeout(timer)}
 }
 // Starts a job on the reader, then asks every few seconds whether it has finished.
-// A dead connection shows up as failed checks, and MAX_MISSES of those in a row ends it quickly.
-// A reader that keeps answering "working" is given LIMIT_MS (a minute and a half) and then given up on.
+// Once a job has started it is paid for, so the app never walks away from it: it waits until the server says the
+// reader is done (the server itself stops a reader at about 2 1/4 minutes and says so). If the connection drops,
+// the answer is still saved on the server, so the app says so and keeps checking until it can collect it.
 async function barCall(payload,run){
-  const began=Date.now();
   let start;try{start=await barPost(payload,START_MS)}catch{throw Object.assign(new Error("connection"),{code:"connection"})}
   if(start.code)return start;
   if(!start.job)return{code:"no_job"};
-  for(let misses=0;;){
-    await new Promise(ok=>setTimeout(ok,POLL_MS));
-    if(run!==barRun)return{};
-    if(Date.now()-began>LIMIT_MS)return{code:"timeout"};
-    let p;try{p=await barPost({mode:"poll",id:start.job},POLL_TIMEOUT_MS)}catch{p={code:"HTTP 0"}}
-    if(p.status==="done")return p.result&&typeof p.result==="object"?p.result:{code:"empty_completion"};
-    if(p.status==="working"){misses=0;continue}
-    if(p.code==="no_job")return p;
-    if(++misses>=MAX_MISSES)throw Object.assign(new Error("connection"),{code:"connection"});
-  }
+  let misses=0,down=false;
+  const net=d=>{if(d===down)return;down=d;barDown+=d?1:-1;$("bar-net").hidden=barDown<1};
+  try{
+    for(;;){
+      await new Promise(ok=>setTimeout(ok,down?POLL_DOWN_MS:POLL_MS));
+      if(run!==barRun)return{};
+      let p;try{p=await barPost({mode:"poll",id:start.job},POLL_TIMEOUT_MS)}catch{p={code:"HTTP 0"}}
+      if(p.status==="done")return p.result&&typeof p.result==="object"?p.result:{code:"empty_completion"};
+      if(p.status==="working"){misses=0;net(false);continue}
+      if(p.code==="no_job")return p;
+      if(++misses>=MAX_MISSES)net(true);
+    }
+  }finally{net(false)}
 }
 // Fallback when the bottle count finds nothing to cut around: reads one strip of the area, and if the reader runs out of room or time, reads it as two halves (depth stops at 2).
 async function barRead(im,g,a,b,depth,run,st){
@@ -507,7 +511,7 @@ function barGroups(boxes,kind){
   }
   return{groups,wMed,hMed};
 }
-function closeBar(){barRun++;$("bar").hidden=true;document.body.style.overflow=""}
+function closeBar(){barRun++;$("bar-net").hidden=true;$("bar").hidden=true;document.body.style.overflow=""}
 $("bar-close").addEventListener("click",closeBar);
 $("bar-file").addEventListener("change",async e=>{
   const f=e.target.files[0];e.target.value="";if(!f)return;
@@ -539,19 +543,19 @@ $("bar-file").addEventListener("change",async e=>{
       g={x0:Math.max(0,Math.min(...boxes.map(b=>b.x0))-pad),y0:Math.max(0,Math.min(...boxes.map(b=>b.y0))-pad),x1:Math.min(1,Math.max(...boxes.map(b=>b.x1))+pad),y1:Math.min(1,Math.max(...boxes.map(b=>b.y1))+pad)};
       const zoom=await cropShrink(pic,g,0,1,1568);if(zoom)show(zoom);
       let done=0;const say=()=>{st.textContent="Counted "+boxes.length+(boxes.length===1?" bottle":" bottles")+". Reading "+(total===1?"them":"them in "+total+" groups of about five")+": "+done+" of "+total+" done."};say();
-      const queue=groups.map((grp,i)=>({grp,i})),got=[];let fatal=null;
+      const queue=groups.map((grp,i)=>({grp,i})),got=[];let fatal=null,lastErr=null;
       const worker=async()=>{for(;;){const job=queue.shift();if(!job||fatal||run!==barRun)return;
         try{const blob=await cropShrink(pic,job.grp.crop,0,1,1568,2);
           const out=await barCall({image:{media_type:"image/jpeg",data:await b64(blob)},expect:job.grp.n},run);
           if(run!==barRun)return;
           if(out.code==="daily_cap"){fatal=Object.assign(new Error(out.code),{code:out.code,cap:out.cap});return}
           if(out.code){failed++;got[job.i]=null}else got[job.i]=out;
-        }catch(err){if(err&&err.code==="connection"){fatal=err;return}failed++}
+        }catch(err){failed++;lastErr=err} // one reader that could not start must not cost the others their answers
         done++;if(run===barRun)say()}};
       await Promise.all(Array.from({length:Math.min(AGENTS,groups.length)},worker));
       if(run!==barRun)return;
       if(fatal)throw fatal;
-      if(failed===total)throw Object.assign(new Error("timeout"),{code:"timeout"});
+      if(failed===total)throw lastErr||Object.assign(new Error("upstream_error"),{code:"upstream_error"});
       // Put every answer back where it belongs on the whole photo, keeping only what lies in that group's own part.
       groups.forEach((grp,i)=>{const o=got[i];if(!o)return;const c=grp.crop,w=grp.own;
         const back=q=>({...q,x:c.x0+Math.min(1,Math.max(0,+q.x||0))*(c.x1-c.x0),y:c.y0+Math.min(1,Math.max(0,+q.y||0))*(c.y1-c.y0)}),inside=q=>q.x>=w.x0&&q.x<=w.x1&&q.y>=w.y0&&q.y<=w.y1;
