@@ -240,7 +240,7 @@ const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",ma
 const num=(v,d=0)=>{const n=parseFloat(String(v).replace(/[^0-9.]/g,""));return isFinite(n)?n:d};
 function h(tag,props,...kids){const e=document.createElement(tag);for(const k in props||{}){if(k==="class")e.className=props[k];else if(k in e)e[k]=props[k];else e.setAttribute(k,props[k])}for(const c of kids)if(c!=null)e.append(c);return e}
 
-const BUILD="b9";
+const BUILD="b10";
 const SB="https://fshrvjskhmxaacswnjax.supabase.co";
 const KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZzaHJ2anNraG14YWFjc3duamF4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1MjczMDYsImV4cCI6MjExMjEwMzMwNn0.3lcj948hBzt6yJ57_u0WLwyYz5Kj8D6jduBbp3TKH_Y";
 const BUCKET="spirits-photos",CACHE="spirits-cabinet-cache-v1";
@@ -401,6 +401,8 @@ $("del").addEventListener("click",async()=>{
 /* ---------- bar pic ---------- */
 let barUrl=null,barRun=0;
 const START_MS=30000,POLL_MS=2500,POLL_TIMEOUT_MS=8000,MAX_MISSES=3;
+const LIMIT_MS=90000; // how long the app waits on any one reader
+const PER=5,AGENTS=6; // bottles per reader, and how many readers work at once
 const norm=t=>String(t||"").toLowerCase().replace(/[^a-z0-9]+/g,"");
 function barError(e){const c=e&&e.code;
   if(c==="daily_cap")return "Today's limit of "+(e.cap||"")+" bar pics is used up. It starts over at midnight UTC.";
@@ -408,6 +410,7 @@ function barError(e){const c=e&&e.code;
   if(c==="too_long")return "Even read in sections, this photo has more bottles than the reader can list. Take the bar in two or three closer shots.";
   if(c==="image_rejected"||c==="photo")return "That photo couldn't be read. Try a JPEG or PNG.";
   if(c==="connection")return "Couldn't reach the reader, or the connection dropped while it was working. Check your signal and try again.";
+  if(c==="timeout")return "The reader didn't finish within a minute and a half. Take the picture again.";
   if(c==="no_job")return "The reader lost track of this photo. Take the picture again.";
   if(c==="refused")return "The reader wouldn't describe that photo. Try another shot.";
   if(c)return "The reader had a problem on its side ("+c+"). Your photo and connection are fine. Try again in a minute.";
@@ -430,8 +433,8 @@ function barRow(it){
 }
 async function loadImg(file){const url=URL.createObjectURL(file),im=new Image();await new Promise((ok,no)=>{im.onload=ok;im.onerror=no;im.src=url});return im}
 // A JPEG of part of the photo: the area g ({x0,y0,x1,y1}, fractions of the photo) and, inside it, the strip from a to b across. At most max pixels on its long side.
-function cropShrink(im,g,a,b,max){const W=im.naturalWidth,H=im.naturalHeight,gw=(g.x1-g.x0)*W,sx=g.x0*W+gw*a,sw=gw*(b-a),sy=g.y0*H,sh=(g.y1-g.y0)*H,k=Math.min(1,max/Math.max(sw,sh)),c=document.createElement("canvas");
-  c.width=Math.max(1,Math.round(sw*k));c.height=Math.max(1,Math.round(sh*k));c.getContext("2d").drawImage(im,sx,sy,sw,sh,0,0,c.width,c.height);
+function cropShrink(im,g,a,b,max,up=1){const W=im.naturalWidth,H=im.naturalHeight,gw=(g.x1-g.x0)*W,sx=g.x0*W+gw*a,sw=gw*(b-a),sy=g.y0*H,sh=(g.y1-g.y0)*H,k=Math.min(up,max/Math.max(sw,sh)),c=document.createElement("canvas");
+  c.width=Math.max(1,Math.round(sw*k));c.height=Math.max(1,Math.round(sh*k));const cx=c.getContext("2d");cx.imageSmoothingQuality="high";cx.drawImage(im,sx,sy,sw,sh,0,0,c.width,c.height);
   return new Promise(ok=>c.toBlob(ok,"image/jpeg",.85))}
 const b64=blob=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]);r.onerror=no;r.readAsDataURL(blob)});
 // One short request to the reader, with its own time limit. Throws if the connection fails or the limit passes.
@@ -444,14 +447,16 @@ async function barPost(payload,ms){
 }
 // Starts a job on the reader, then asks every few seconds whether it has finished.
 // A dead connection shows up as failed checks, and MAX_MISSES of those in a row ends it quickly.
-// While the reader answers "working", there is no limit on how long this waits.
+// A reader that keeps answering "working" is given LIMIT_MS (a minute and a half) and then given up on.
 async function barCall(payload,run){
+  const began=Date.now();
   let start;try{start=await barPost(payload,START_MS)}catch{throw Object.assign(new Error("connection"),{code:"connection"})}
   if(start.code)return start;
   if(!start.job)return{code:"no_job"};
   for(let misses=0;;){
     await new Promise(ok=>setTimeout(ok,POLL_MS));
     if(run!==barRun)return{};
+    if(Date.now()-began>LIMIT_MS)return{code:"timeout"};
     let p;try{p=await barPost({mode:"poll",id:start.job},POLL_TIMEOUT_MS)}catch{p={code:"HTTP 0"}}
     if(p.status==="done")return p.result&&typeof p.result==="object"?p.result:{code:"empty_completion"};
     if(p.status==="working"){misses=0;continue}
@@ -459,13 +464,13 @@ async function barCall(payload,run){
     if(++misses>=MAX_MISSES)throw Object.assign(new Error("connection"),{code:"connection"});
   }
 }
-// Reads one strip of the area. If the reader runs out of room or time, the strip is read as two halves (depth stops at 2), so a packed bar still comes back whole.
+// Fallback when the bottle count finds nothing to cut around: reads one strip of the area, and if the reader runs out of room or time, reads it as two halves (depth stops at 2).
 async function barRead(im,g,a,b,depth,run,st){
   const blob=await cropShrink(im,g,a,b,1568);
   if(!blob)throw Object.assign(new Error("photo"),{code:"photo"});
   const out=await barCall({image:{media_type:"image/jpeg",data:await b64(blob)}},run);
   if(run!==barRun)return{bottles:[],unknown:[]};
-  if(out.code==="too_long"&&depth<2){
+  if((out.code==="too_long"||out.code==="timeout")&&depth<2){
     st.textContent="There are a lot of bottles here, so the photo is being read in smaller sections. This takes a few minutes.";
     const mid=(a+b)/2,ov=(b-a)*.04;
     const l=await barRead(im,g,a,mid+ov,depth+1,run,st),rt=await barRead(im,g,mid-ov,b,depth+1,run,st);
@@ -475,6 +480,33 @@ async function barRead(im,g,a,b,depth,run,st){
   const place=o=>({...o,x:a+Math.min(1,Math.max(0,+o.x||0))*(b-a),y:Math.min(1,Math.max(0,+o.y||0))});
   return{bottles:(Array.isArray(out.bottles)?out.bottles:[]).map(place),unknown:(Array.isArray(out.unknown)?out.unknown:[]).map(place)};
 }
+const median=a=>{const t=[...a].sort((x,y)=>x-y);return t[t.length>>1]||0};
+// Cuts the counted bottles into groups of about five neighbours: shelf by shelf, then left to right along each shelf
+// (a menu: top to bottom). Each group gets the close-up to cut from the photo ("crop") and the part of it that is its
+// own ("own"): neighbouring groups meet half-way between their nearest bottles, so every spot belongs to exactly one group.
+function barGroups(boxes,kind){
+  const wMed=median(boxes.map(b=>b.x1-b.x0)),hMed=median(boxes.map(b=>b.y1-b.y0)),cx=b=>(b.x0+b.x1)/2,cy=b=>(b.y0+b.y1)/2,lim=v=>Math.min(1,Math.max(0,v));
+  const rows=[];
+  for(const b of[...boxes].sort((p,q)=>cy(p)-cy(q))){const r=rows[rows.length-1];
+    if(r&&cy(b)-r.y<hMed*.6){r.items.push(b);r.y+=(cy(b)-r.y)/r.items.length}else rows.push({y:cy(b),items:[b]})}
+  const list=kind==="menu"||rows.length>boxes.length*.6; // no shelves to speak of: go down the page
+  const lines=list?[[...boxes].sort((p,q)=>cy(p)-cy(q)||cx(p)-cx(q))]:rows.map(r=>r.items.sort((p,q)=>cx(p)-cx(q)));
+  const groups=[];
+  for(const line of lines){
+    const n=line.length,k=Math.max(1,n%PER>=3||n%PER===0?Math.ceil(n/PER):Math.floor(n/PER)),mine=[]; // 27 → 5,5,5,6,6; never a group of one or two left over
+    for(let i=0;i<k;i++)mine.push(line.slice(Math.round(i*n/k),Math.round((i+1)*n/k)));
+    mine.forEach((items,i)=>{
+      const u={x0:Math.min(...items.map(b=>b.x0)),y0:Math.min(...items.map(b=>b.y0)),x1:Math.max(...items.map(b=>b.x1)),y1:Math.max(...items.map(b=>b.y1))};
+      const px=list?.02:wMed*.5,py=list?hMed*.6:hMed*.15;
+      const crop={x0:lim(u.x0-px),y0:lim(u.y0-py),x1:lim(u.x1+px),y1:lim(u.y1+py)},own={...crop};
+      const prev=mine[i-1],next=mine[i+1];
+      if(list){if(prev)own.y0=(Math.max(...prev.map(b=>b.y1))+u.y0)/2;if(next)own.y1=(u.y1+Math.min(...next.map(b=>b.y0)))/2}
+      else{if(prev)own.x0=(Math.max(...prev.map(b=>b.x1))+u.x0)/2;if(next)own.x1=(u.x1+Math.min(...next.map(b=>b.x0)))/2}
+      groups.push({n:items.length,crop,own});
+    });
+  }
+  return{groups,wMed,hMed};
+}
 function closeBar(){barRun++;$("bar").hidden=true;document.body.style.overflow=""}
 $("bar-close").addEventListener("click",closeBar);
 $("bar-file").addEventListener("change",async e=>{
@@ -483,34 +515,58 @@ $("bar-file").addEventListener("change",async e=>{
   list.textContent="";wrap.querySelectorAll(".x").forEach(x=>x.remove());img.hidden=true;
   $("bar").hidden=false;$("bar").scrollTop=0;document.body.style.overflow="hidden";
   const show=blob=>{if(barUrl)URL.revokeObjectURL(barUrl);barUrl=URL.createObjectURL(blob);img.src=barUrl;img.hidden=false};
-  st.textContent="Finding the bottles in the photo.";
+  st.textContent="Counting the bottles.";
   try{
     let pic;try{pic=await loadImg(f)}catch{pic=null}
     const all={x0:0,y0:0,x1:1,y1:1},whole=pic&&await cropShrink(pic,all,0,1,1568);
     if(!whole)throw Object.assign(new Error("photo"),{code:"photo"});
     show(whole);
-    // Step 1, a quick look: where the bottles are and about how many. Then zoom in on them, and read a crowded shelf in sections for detail.
-    let g=all,parts=1;
-    try{
-      const small=await cropShrink(pic,all,0,1,1024),loc=await barCall({mode:"locate",image:{media_type:"image/jpeg",data:await b64(small)}},run);
+    // Step 1, the bottle count: one look at the whole photo that finds every bottle and where it is.
+    let boxes=[],kind="bar";
+    const loc=await barCall({mode:"locate",image:{media_type:"image/jpeg",data:await b64(whole)}},run);
+    if(run!==barRun)return;
+    if(loc.code==="daily_cap")throw Object.assign(new Error(loc.code),{code:loc.code,cap:loc.cap});
+    if(Array.isArray(loc.boxes)){kind=loc.kind;boxes=loc.boxes.map(b=>({x0:+b.x0||0,y0:+b.y0||0,x1:+b.x1||0,y1:+b.y1||0})).filter(b=>b.x1>b.x0&&b.y1>b.y0)}
+    let g=all,found=[],marks=[],failed=0,total=0,tolX=.012,tolY=.03;
+    if(!boxes.length){
+      // Nothing to cut around: read the whole photo as one, the old way.
+      st.textContent="Reading the photo carefully. This can take a couple of minutes.";
+      const o=await barRead(pic,all,0,1,0,run,st);if(run!==barRun)return;found=o.bottles;marks=o.unknown;
+    }else{
+      // Step 2: one reader per group of about five bottles, all working at the same time, each on its own close-up cut from the full-size photo.
+      const{groups,wMed,hMed}=barGroups(boxes,kind);total=groups.length;
+      const pad=Math.max(.03,wMed);
+      g={x0:Math.max(0,Math.min(...boxes.map(b=>b.x0))-pad),y0:Math.max(0,Math.min(...boxes.map(b=>b.y0))-pad),x1:Math.min(1,Math.max(...boxes.map(b=>b.x1))+pad),y1:Math.min(1,Math.max(...boxes.map(b=>b.y1))+pad)};
+      const zoom=await cropShrink(pic,g,0,1,1568);if(zoom)show(zoom);
+      let done=0;const say=()=>{st.textContent="Counted "+boxes.length+(boxes.length===1?" bottle":" bottles")+". Reading "+(total===1?"them":"them in "+total+" groups of about five")+": "+done+" of "+total+" done."};say();
+      const queue=groups.map((grp,i)=>({grp,i})),got=[];let fatal=null;
+      const worker=async()=>{for(;;){const job=queue.shift();if(!job||fatal||run!==barRun)return;
+        try{const blob=await cropShrink(pic,job.grp.crop,0,1,1568,2);
+          const out=await barCall({image:{media_type:"image/jpeg",data:await b64(blob)},expect:job.grp.n},run);
+          if(run!==barRun)return;
+          if(out.code==="daily_cap"){fatal=Object.assign(new Error(out.code),{code:out.code,cap:out.cap});return}
+          if(out.code){failed++;got[job.i]=null}else got[job.i]=out;
+        }catch(err){if(err&&err.code==="connection"){fatal=err;return}failed++}
+        done++;if(run===barRun)say()}};
+      await Promise.all(Array.from({length:Math.min(AGENTS,groups.length)},worker));
       if(run!==barRun)return;
-      if(loc.box){const p=.04,z={x0:Math.max(0,(+loc.box.x0||0)-p),y0:Math.max(0,(+loc.box.y0||0)-p),x1:Math.min(1,(+loc.box.x1||1)+p),y1:Math.min(1,(+loc.box.y1||1)+p)};
-        if(z.x1-z.x0>.1&&z.y1-z.y0>.1&&(z.x1-z.x0)*(z.y1-z.y0)<.75)g=z;
-        const c=+loc.count||0;parts=c>40?4:c>16?2:1}
-    }catch(err){if(run!==barRun)return;if(err&&err.code==="connection")throw err}
-    if(g!==all){const zoom=await cropShrink(pic,g,0,1,1568);if(zoom)show(zoom)}
-    // Step 2, the careful read.
-    st.textContent=parts>1?"Reading the bottles carefully, in "+parts+" sections for detail. This takes a few minutes.":"Reading the bottles carefully. This can take a couple of minutes.";
-    const found=[],marks=[];
-    for(let i=0;i<parts;i++){const ov=parts>1?.03:0,o=await barRead(pic,g,Math.max(0,i/parts-ov),Math.min(1,(i+1)/parts+ov),parts>2?2:parts>1?1:0,run,st);
-      if(run!==barRun)return;found.push(...o.bottles);marks.push(...o.unknown)}
-    const unknown=[];
-    for(const u of marks)if(!unknown.some(v=>Math.abs(v.x-u.x)<.012&&Math.abs(v.y-u.y)<.03))unknown.push(u);
-    for(const u of unknown){const x=h("span",{class:"x"},"✕");x.setAttribute("aria-hidden","true");x.style.left=(u.x*100)+"%";x.style.top=(u.y*100)+"%";wrap.append(x)}
+      if(fatal)throw fatal;
+      if(failed===total)throw Object.assign(new Error("timeout"),{code:"timeout"});
+      // Put every answer back where it belongs on the whole photo, keeping only what lies in that group's own part.
+      groups.forEach((grp,i)=>{const o=got[i];if(!o)return;const c=grp.crop,w=grp.own;
+        const back=q=>({...q,x:c.x0+Math.min(1,Math.max(0,+q.x||0))*(c.x1-c.x0),y:c.y0+Math.min(1,Math.max(0,+q.y||0))*(c.y1-c.y0)}),inside=q=>q.x>=w.x0&&q.x<=w.x1&&q.y>=w.y0&&q.y<=w.y1;
+        found.push(...(Array.isArray(o.bottles)?o.bottles:[]).map(back).filter(inside));marks.push(...(Array.isArray(o.unknown)?o.unknown:[]).map(back).filter(inside))});
+      tolX=wMed*.5;tolY=hMed*.5;
+    }
+    // One mark per unidentified bottle: none doubled up, and none sitting on a bottle that was identified.
+    const near=(p,q)=>Math.abs(p.x-q.x)<tolX&&Math.abs(p.y-q.y)<tolY,unknown=[];
+    for(const u of marks)if(!unknown.some(v=>near(u,v))&&!(total&&found.some(v=>near(u,v))))unknown.push(u);
+    const gw=g.x1-g.x0,gh=g.y1-g.y0,pct=(v,o,d)=>(Math.min(1,Math.max(0,(v-o)/d))*100)+"%";
+    for(const u of unknown){const x=h("span",{class:"x"},"✕");x.setAttribute("aria-hidden","true");x.style.left=pct(u.x,g.x0,gw);x.style.top=pct(u.y,g.y0,gh);wrap.append(x)}
     const seen=new Set();
     for(const it of found){const k=norm(it.name);if(!k||seen.has(k))continue;seen.add(k);list.append(barRow(it))}
     const n=seen.size;
-    st.textContent=(n?n+(n===1?" bottle":" bottles")+" identified.":"No bottles could be identified in this photo.")+(unknown.length?" "+unknown.length+" it couldn't identify "+(unknown.length===1?"is":"are")+" marked with a red ✕ on the photo; the marks are approximate.":"");
+    st.textContent=(n?n+(n===1?" bottle":" bottles")+" identified.":"No bottles could be identified in this photo.")+(unknown.length?" "+unknown.length+" it couldn't identify "+(unknown.length===1?"is":"are")+" marked with a red ✕ on the photo; the marks are approximate.":"")+(failed?" "+failed+" of the "+total+" groups couldn't be read, so some bottles are missing. Take the picture again to retry.":"");
   }catch(err){if(run===barRun)st.textContent=barError(err)}
 });
 
