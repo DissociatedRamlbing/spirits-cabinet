@@ -240,7 +240,7 @@ const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",ma
 const num=(v,d=0)=>{const n=parseFloat(String(v).replace(/[^0-9.]/g,""));return isFinite(n)?n:d};
 function h(tag,props,...kids){const e=document.createElement(tag);for(const k in props||{}){if(k==="class")e.className=props[k];else if(k in e)e[k]=props[k];else e.setAttribute(k,props[k])}for(const c of kids)if(c!=null)e.append(c);return e}
 
-const BUILD="b4";
+const BUILD="b5";
 const SB="https://fshrvjskhmxaacswnjax.supabase.co";
 const KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZzaHJ2anNraG14YWFjc3duamF4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1MjczMDYsImV4cCI6MjExMjEwMzMwNn0.3lcj948hBzt6yJ57_u0WLwyYz5Kj8D6jduBbp3TKH_Y";
 const BUCKET="spirits-photos",CACHE="spirits-cabinet-cache-v1";
@@ -407,7 +407,8 @@ function barError(e){const c=e&&e.code;
   if(c==="too_long")return "There were too many bottles to list from one photo. Take it in two or three closer shots.";
   if(c==="image_rejected"||c==="photo")return "That photo couldn't be read. Try a JPEG or PNG.";
   if(c==="refused")return "The reader wouldn't describe that photo. Try another shot.";
-  return "The photo couldn't be read ("+(c||(e&&e.message)||"unknown error")+"). Check your connection and try again."}
+  if(c)return "The reader had a problem on its side ("+c+"). Your photo and connection are fine. Try again in a minute.";
+  return "The photo couldn't be sent ("+((e&&e.message)||"unknown error")+"). Check your connection and try again."}
 function barRow(it){
   const sub=[it.producer,it.type,it.age,nomOf(it)].filter(Boolean).join(" · ");
   const side=h("div",{class:"acts"});
