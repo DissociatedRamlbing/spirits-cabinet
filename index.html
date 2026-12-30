@@ -240,7 +240,7 @@ const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",ma
 const num=(v,d=0)=>{const n=parseFloat(String(v).replace(/[^0-9.]/g,""));return isFinite(n)?n:d};
 function h(tag,props,...kids){const e=document.createElement(tag);for(const k in props||{}){if(k==="class")e.className=props[k];else if(k in e)e[k]=props[k];else e.setAttribute(k,props[k])}for(const c of kids)if(c!=null)e.append(c);return e}
 
-const BUILD="b8";
+const BUILD="b9";
 const SB="https://fshrvjskhmxaacswnjax.supabase.co";
 const KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZzaHJ2anNraG14YWFjc3duamF4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1MjczMDYsImV4cCI6MjExMjEwMzMwNn0.3lcj948hBzt6yJ57_u0WLwyYz5Kj8D6jduBbp3TKH_Y";
 const BUCKET="spirits-photos",CACHE="spirits-cabinet-cache-v1";
@@ -400,7 +400,7 @@ $("del").addEventListener("click",async()=>{
 
 /* ---------- bar pic ---------- */
 let barUrl=null,barRun=0;
-const CONNECT_MS=20000,QUIET_MS=25000;
+const START_MS=30000,POLL_MS=2500,POLL_TIMEOUT_MS=8000,MAX_MISSES=3;
 const norm=t=>String(t||"").toLowerCase().replace(/[^a-z0-9]+/g,"");
 function barError(e){const c=e&&e.code;
   if(c==="daily_cap")return "Today's limit of "+(e.cap||"")+" bar pics is used up. It starts over at midnight UTC.";
@@ -408,6 +408,7 @@ function barError(e){const c=e&&e.code;
   if(c==="too_long")return "Even read in sections, this photo has more bottles than the reader can list. Take the bar in two or three closer shots.";
   if(c==="image_rejected"||c==="photo")return "That photo couldn't be read. Try a JPEG or PNG.";
   if(c==="connection")return "Couldn't reach the reader, or the connection dropped while it was working. Check your signal and try again.";
+  if(c==="no_job")return "The reader lost track of this photo. Take the picture again.";
   if(c==="refused")return "The reader wouldn't describe that photo. Try another shot.";
   if(c)return "The reader had a problem on its side ("+c+"). Your photo and connection are fine. Try again in a minute.";
   return "The photo couldn't be sent ("+((e&&e.message)||"unknown error")+"). Check your connection and try again."}
@@ -433,35 +434,36 @@ function cropShrink(im,g,a,b,max){const W=im.naturalWidth,H=im.naturalHeight,gw=
   c.width=Math.max(1,Math.round(sw*k));c.height=Math.max(1,Math.round(sh*k));c.getContext("2d").drawImage(im,sx,sy,sw,sh,0,0,c.width,c.height);
   return new Promise(ok=>c.toBlob(ok,"image/jpeg",.85))}
 const b64=blob=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]);r.onerror=no;r.readAsDataURL(blob)});
-// One request to the reader. Two clocks. Connecting: give up after CONNECT_MS with no answer at all. Working: the reader
-// sends a heartbeat every few seconds, so wait as long as it keeps coming and give up only after QUIET_MS of silence.
-async function barCall(payload){
-  const ctl=new AbortController();let timer=setTimeout(()=>ctl.abort(),CONNECT_MS);
-  const quiet=()=>{clearTimeout(timer);timer=setTimeout(()=>ctl.abort(),QUIET_MS)};
-  let r,out={};
-  try{
-    r=await fetch(SB+"/functions/v1/bar-pic",{method:"POST",headers:{...HDR,"Content-Type":"application/json"},body:JSON.stringify(payload),signal:ctl.signal});
-    quiet();
-    if((r.headers.get("content-type")||"").includes("event-stream")){
-      let buf="";
-      if(r.body&&r.body.getReader){const rd=r.body.getReader(),dec=new TextDecoder();for(;;){const{done,value}=await rd.read();if(done)break;quiet();buf+=dec.decode(value,{stream:true})}}
-      else buf=await r.text();
-      const lines=buf.split("\n").filter(l=>l.startsWith("data: "));
-      // A stream that ends with no answer means the server stopped the reader for running too long.
-      try{out=lines.length?JSON.parse(lines[lines.length-1].slice(6)):{code:"too_long"}}catch{out={code:"too_long"}}
-    }else out=await r.json().catch(()=>({}));
-  }catch(e){throw Object.assign(new Error("connection"),{code:"connection"})}
+// One short request to the reader, with its own time limit. Throws if the connection fails or the limit passes.
+async function barPost(payload,ms){
+  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),ms);
+  try{const r=await fetch(SB+"/functions/v1/bar-pic",{method:"POST",headers:{...HDR,"Content-Type":"application/json"},body:JSON.stringify(payload),signal:ctl.signal});
+    let out=await r.json().catch(()=>null);if(!out||typeof out!=="object")out={};
+    if(!r.ok&&!out.code)out.code="HTTP "+r.status;return out}
   finally{clearTimeout(timer)}
-  if(r.status===504||r.status===546)out={code:"too_long"};
-  if(!out||typeof out!=="object")out={};
-  if(!r.ok&&!out.code)out.code="HTTP "+r.status;
-  return out;
+}
+// Starts a job on the reader, then asks every few seconds whether it has finished.
+// A dead connection shows up as failed checks, and MAX_MISSES of those in a row ends it quickly.
+// While the reader answers "working", there is no limit on how long this waits.
+async function barCall(payload,run){
+  let start;try{start=await barPost(payload,START_MS)}catch{throw Object.assign(new Error("connection"),{code:"connection"})}
+  if(start.code)return start;
+  if(!start.job)return{code:"no_job"};
+  for(let misses=0;;){
+    await new Promise(ok=>setTimeout(ok,POLL_MS));
+    if(run!==barRun)return{};
+    let p;try{p=await barPost({mode:"poll",id:start.job},POLL_TIMEOUT_MS)}catch{p={code:"HTTP 0"}}
+    if(p.status==="done")return p.result&&typeof p.result==="object"?p.result:{code:"empty_completion"};
+    if(p.status==="working"){misses=0;continue}
+    if(p.code==="no_job")return p;
+    if(++misses>=MAX_MISSES)throw Object.assign(new Error("connection"),{code:"connection"});
+  }
 }
 // Reads one strip of the area. If the reader runs out of room or time, the strip is read as two halves (depth stops at 2), so a packed bar still comes back whole.
 async function barRead(im,g,a,b,depth,run,st){
   const blob=await cropShrink(im,g,a,b,1568);
   if(!blob)throw Object.assign(new Error("photo"),{code:"photo"});
-  const out=await barCall({image:{media_type:"image/jpeg",data:await b64(blob)}});
+  const out=await barCall({image:{media_type:"image/jpeg",data:await b64(blob)}},run);
   if(run!==barRun)return{bottles:[],unknown:[]};
   if(out.code==="too_long"&&depth<2){
     st.textContent="There are a lot of bottles here, so the photo is being read in smaller sections. This takes a few minutes.";
@@ -490,7 +492,7 @@ $("bar-file").addEventListener("change",async e=>{
     // Step 1, a quick look: where the bottles are and about how many. Then zoom in on them, and read a crowded shelf in sections for detail.
     let g=all,parts=1;
     try{
-      const small=await cropShrink(pic,all,0,1,1024),loc=await barCall({mode:"locate",image:{media_type:"image/jpeg",data:await b64(small)}});
+      const small=await cropShrink(pic,all,0,1,1024),loc=await barCall({mode:"locate",image:{media_type:"image/jpeg",data:await b64(small)}},run);
       if(run!==barRun)return;
       if(loc.box){const p=.04,z={x0:Math.max(0,(+loc.box.x0||0)-p),y0:Math.max(0,(+loc.box.y0||0)-p),x1:Math.min(1,(+loc.box.x1||1)+p),y1:Math.min(1,(+loc.box.y1||1)+p)};
         if(z.x1-z.x0>.1&&z.y1-z.y0>.1&&(z.x1-z.x0)*(z.y1-z.y0)<.75)g=z;
