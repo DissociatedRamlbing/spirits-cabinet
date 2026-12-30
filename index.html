@@ -101,14 +101,19 @@ button.card:hover{border-color:var(--accent)}
 .stars i{font-style:normal;color:var(--line)}
 .price{font-variant-numeric:tabular-nums;color:var(--muted)}
 .empty{margin:22px 0 4px;color:var(--muted)}
-.fab{position:fixed;right:16px;bottom:18px;z-index:5;background:var(--accent);color:var(--bg);border:0;border-radius:999px;padding:14px 20px;font-weight:600;font-size:16px;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.25)}
+.dock{position:fixed;left:16px;right:16px;bottom:18px;z-index:5;display:flex;justify-content:space-between;align-items:center;gap:8px;max-width:948px;margin:0 auto;pointer-events:none}
+.fab{pointer-events:auto;position:relative;white-space:nowrap;background:var(--accent);color:var(--bg);border:0;border-radius:999px;padding:14px 16px;font-weight:600;font-size:16px;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.25)}
 .fab[disabled]{opacity:.5}
-.fab.barpic{right:auto;left:16px;background:var(--surface);color:var(--ink);border:1px solid var(--line);overflow:hidden}
+.fab.alt{background:var(--surface);color:var(--ink);border:1px solid var(--line)}
+.fab.barpic{overflow:hidden}
 .fab.barpic input{position:absolute;inset:0;opacity:0;cursor:pointer}
 </style>
 <main id="shelves"></main>
-<button class="fab" id="add" type="button">+ Add bottle</button>
-<label class="fab barpic">Bar pic<input id="bar-file" type="file" accept="image/*" aria-label="Take or choose a photo of a bar or menu"></label>
+<div class="dock">
+  <label class="fab alt barpic">Bar pic<input id="bar-file" type="file" accept="image/*" aria-label="Take or choose a photo of a bar or menu"></label>
+  <button class="fab alt" id="want" type="button">Want it</button>
+  <button class="fab" id="add" type="button">+ Add bottle</button>
+</div>
 
 <style>
 .sheet{position:fixed;inset:0;padding-top:env(safe-area-inset-top);z-index:10;background:var(--bg);overflow:auto;padding:0 16px 32px}
@@ -231,7 +236,7 @@ const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",ma
 const num=(v,d=0)=>{const n=parseFloat(String(v).replace(/[^0-9.]/g,""));return isFinite(n)?n:d};
 function h(tag,props,...kids){const e=document.createElement(tag);for(const k in props||{}){if(k==="class")e.className=props[k];else if(k in e)e[k]=props[k];else e.setAttribute(k,props[k])}for(const c of kids)if(c!=null)e.append(c);return e}
 
-const BUILD="b2";
+const BUILD="b3";
 const SB="https://fshrvjskhmxaacswnjax.supabase.co";
 const KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZzaHJ2anNraG14YWFjc3duamF4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1MjczMDYsImV4cCI6MjExMjEwMzMwNn0.3lcj948hBzt6yJ57_u0WLwyYz5Kj8D6jduBbp3TKH_Y";
 const BUCKET="spirits-photos",CACHE="spirits-cabinet-cache-v1";
@@ -314,12 +319,12 @@ function drawBuys(){const l=$("buy-list");l.textContent="";
     x.addEventListener("click",()=>{draft.purchases=draft.purchases.filter(o=>o!==p);drawBuys()});
     l.append(h("div",{class:"buy"},h("span",null,[p.date||"No date",p.store,num(p.qty,1)>1?num(p.qty,1)+" bottles":""].filter(Boolean).join(" · ")),h("em",null,money(num(p.price))),x))})}
 function setPreview(src){const i=$("shot-img");if(src){i.src=src;i.hidden=false;$("shot-text").textContent="Change photo"}else{i.removeAttribute("src");i.hidden=true;$("shot-text").textContent="Take or choose a photo"}}
-function openSheet(b,restored){
+function openSheet(b,restored,want){
   draft={id:b&&b.id||null,rating:b&&b.rating||0,purchases:(b&&b.purchases||[]).map(p=>({...p})),photoId:b&&b.photoId||null,createdAt:b&&b.createdAt||null};
   pendingBlob=null;if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null}
-  $("sheet-title").textContent=draft.id?"Edit bottle":"New bottle";
+  $("sheet-title").textContent=draft.id?"Edit bottle":want?"Want it":"New bottle";
   $("f-name").value=b&&b.name||"";$("f-producer").value=b&&b.producer||"";$("f-type").value=b&&TYPES.includes(b.type)?b.type:(ui.type!=="All"&&TYPES.includes(ui.type)?ui.type:TYPES[0]);
-  $("f-age").value=b&&b.age||"";$("f-abv").value=b&&b.abv||"";$("f-onhand").value=b?num(b.onHand):1;$("f-wanted").checked=b?!!b.wanted:ui.type==="Want list";if(!b&&$("f-wanted").checked)$("f-onhand").value=0;$("f-notes").value=b&&b.notes||"";
+  $("f-age").value=b&&b.age||"";$("f-abv").value=b&&b.abv||"";$("f-onhand").value=b?num(b.onHand):1;$("f-wanted").checked=b?!!b.wanted:!!want||ui.type==="Want list";if(!b&&$("f-wanted").checked)$("f-onhand").value=0;$("f-notes").value=b&&b.notes||"";
   $("p-date").value=new Date().toLocaleDateString("en-CA");$("p-price").value="";$("p-store").value="";$("p-qty").value=1;$("f-photo").value="";
   setPreview(draft.photoId?photoUrl(draft.photoId):null);
   $("err").textContent="";
@@ -349,6 +354,7 @@ $("p-add").addEventListener("click",()=>{const price=num($("p-price").value,NaN)
   $("f-onhand").value=Math.round(num($("f-onhand").value))+qty;$("f-wanted").checked=false;$("p-price").value="";$("p-store").value="";$("p-qty").value=1;$("err").textContent="";drawBuys()});
 $("cancel").addEventListener("click",closeSheet);
 $("add").addEventListener("click",()=>openSheet(null));
+$("want").addEventListener("click",()=>openSheet(null,false,true));
 
 function explain(e){return "That didn't save ("+((e&&e.message)||"unknown error")+"). Check your connection and try again."}
 $("save").addEventListener("click",async()=>{
