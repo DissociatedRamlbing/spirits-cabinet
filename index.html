@@ -240,7 +240,7 @@ const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",ma
 const num=(v,d=0)=>{const n=parseFloat(String(v).replace(/[^0-9.]/g,""));return isFinite(n)?n:d};
 function h(tag,props,...kids){const e=document.createElement(tag);for(const k in props||{}){if(k==="class")e.className=props[k];else if(k in e)e[k]=props[k];else e.setAttribute(k,props[k])}for(const c of kids)if(c!=null)e.append(c);return e}
 
-const BUILD="b6";
+const BUILD="b7";
 const SB="https://fshrvjskhmxaacswnjax.supabase.co";
 const KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZzaHJ2anNraG14YWFjc3duamF4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1MjczMDYsImV4cCI6MjExMjEwMzMwNn0.3lcj948hBzt6yJ57_u0WLwyYz5Kj8D6jduBbp3TKH_Y";
 const BUCKET="spirits-photos",CACHE="spirits-cabinet-cache-v1";
@@ -400,12 +400,14 @@ $("del").addEventListener("click",async()=>{
 
 /* ---------- bar pic ---------- */
 let barUrl=null,barRun=0;
+const CONNECT_MS=20000,QUIET_MS=25000;
 const norm=t=>String(t||"").toLowerCase().replace(/[^a-z0-9]+/g,"");
 function barError(e){const c=e&&e.code;
   if(c==="daily_cap")return "Today's limit of "+(e.cap||"")+" bar pics is used up. It starts over at midnight UTC.";
   if(c==="busy")return "The reader is busy right now. Wait a minute, then take the picture again.";
   if(c==="too_long")return "Even read in sections, this photo has more bottles than the reader can list. Take the bar in two or three closer shots.";
   if(c==="image_rejected"||c==="photo")return "That photo couldn't be read. Try a JPEG or PNG.";
+  if(c==="connection")return "Couldn't reach the reader, or the connection dropped while it was working. Check your signal and try again.";
   if(c==="refused")return "The reader wouldn't describe that photo. Try another shot.";
   if(c)return "The reader had a problem on its side ("+c+"). Your photo and connection are fine. Try again in a minute.";
   return "The photo couldn't be sent ("+((e&&e.message)||"unknown error")+"). Check your connection and try again."}
@@ -435,8 +437,24 @@ async function barRead(im,x0,x1,depth,run,st,ready){
   const blob=ready||await cropShrink(im,x0,x1,1568);
   if(!blob)throw Object.assign(new Error("photo"),{code:"photo"});
   const data=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]);r.onerror=no;r.readAsDataURL(blob)});
-  const r=await fetch(SB+"/functions/v1/bar-pic",{method:"POST",headers:{...HDR,"Content-Type":"application/json"},body:JSON.stringify({image:{media_type:"image/jpeg",data}})});
-  const out=await r.json().catch(()=>({}));
+  // Two clocks. Connecting: give up after CONNECT_MS with no answer at all. Working: the reader sends a heartbeat
+  // every few seconds, so wait as long as it keeps coming and give up only after QUIET_MS of silence.
+  const ctl=new AbortController();let timer=setTimeout(()=>ctl.abort(),CONNECT_MS);
+  const quiet=()=>{clearTimeout(timer);timer=setTimeout(()=>ctl.abort(),QUIET_MS)};
+  let r,out={};
+  try{
+    r=await fetch(SB+"/functions/v1/bar-pic",{method:"POST",headers:{...HDR,"Content-Type":"application/json"},body:JSON.stringify({image:{media_type:"image/jpeg",data}}),signal:ctl.signal});
+    quiet();
+    if((r.headers.get("content-type")||"").includes("event-stream")){
+      let buf="";
+      if(r.body&&r.body.getReader){const rd=r.body.getReader(),dec=new TextDecoder();for(;;){const{done,value}=await rd.read();if(done)break;quiet();buf+=dec.decode(value,{stream:true})}}
+      else buf=await r.text();
+      const lines=buf.split("\n").filter(l=>l.startsWith("data: "));
+      // A stream that ends with no answer means the server stopped the reader for running too long.
+      try{out=lines.length?JSON.parse(lines[lines.length-1].slice(6)):{code:"too_long"}}catch{out={code:"too_long"}}
+    }else out=await r.json().catch(()=>({}));
+  }catch(e){if(run!==barRun)return{bottles:[],unknown:[]};throw Object.assign(new Error("connection"),{code:"connection"})}
+  finally{clearTimeout(timer)}
   if(run!==barRun)return{bottles:[],unknown:[]};
   if((out.code==="too_long"||r.status===504||r.status===546)&&depth<2){
     st.textContent="There are a lot of bottles here, so the photo is being read in sections. This takes a few minutes.";
@@ -444,7 +462,7 @@ async function barRead(im,x0,x1,depth,run,st,ready){
     const l=await barRead(im,x0,mid+ov,depth+1,run,st),rt=await barRead(im,mid-ov,x1,depth+1,run,st);
     return{bottles:[...l.bottles,...rt.bottles],unknown:[...l.unknown,...rt.unknown]};
   }
-  if(!r.ok)throw Object.assign(new Error(out.code||("HTTP "+r.status)),{code:out.code||("HTTP "+r.status),cap:out.cap});
+  if(!r.ok||out.code)throw Object.assign(new Error(out.code||("HTTP "+r.status)),{code:out.code||("HTTP "+r.status),cap:out.cap});
   const place=o=>({...o,x:x0+Math.min(1,Math.max(0,+o.x||0))*(x1-x0),y:Math.min(1,Math.max(0,+o.y||0))});
   return{bottles:(Array.isArray(out.bottles)?out.bottles:[]).map(place),unknown:(Array.isArray(out.unknown)?out.unknown:[]).map(place)};
 }
