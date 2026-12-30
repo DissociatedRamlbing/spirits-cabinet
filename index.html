@@ -240,7 +240,7 @@ const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",ma
 const num=(v,d=0)=>{const n=parseFloat(String(v).replace(/[^0-9.]/g,""));return isFinite(n)?n:d};
 function h(tag,props,...kids){const e=document.createElement(tag);for(const k in props||{}){if(k==="class")e.className=props[k];else if(k in e)e[k]=props[k];else e.setAttribute(k,props[k])}for(const c of kids)if(c!=null)e.append(c);return e}
 
-const BUILD="b5";
+const BUILD="b6";
 const SB="https://fshrvjskhmxaacswnjax.supabase.co";
 const KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZzaHJ2anNraG14YWFjc3duamF4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1MjczMDYsImV4cCI6MjExMjEwMzMwNn0.3lcj948hBzt6yJ57_u0WLwyYz5Kj8D6jduBbp3TKH_Y";
 const BUCKET="spirits-photos",CACHE="spirits-cabinet-cache-v1";
@@ -404,7 +404,7 @@ const norm=t=>String(t||"").toLowerCase().replace(/[^a-z0-9]+/g,"");
 function barError(e){const c=e&&e.code;
   if(c==="daily_cap")return "Today's limit of "+(e.cap||"")+" bar pics is used up. It starts over at midnight UTC.";
   if(c==="busy")return "The reader is busy right now. Wait a minute, then take the picture again.";
-  if(c==="too_long")return "There were too many bottles to list from one photo. Take it in two or three closer shots.";
+  if(c==="too_long")return "Even read in sections, this photo has more bottles than the reader can list. Take the bar in two or three closer shots.";
   if(c==="image_rejected"||c==="photo")return "That photo couldn't be read. Try a JPEG or PNG.";
   if(c==="refused")return "The reader wouldn't describe that photo. Try another shot.";
   if(c)return "The reader had a problem on its side ("+c+"). Your photo and connection are fine. Try again in a minute.";
@@ -425,6 +425,29 @@ function barRow(it){
   }
   return h("div",{class:"hit"},h("div",null,h("b",null,it.name),h("small",null,sub)),side);
 }
+async function loadImg(file){const url=URL.createObjectURL(file),im=new Image();await new Promise((ok,no)=>{im.onload=ok;im.onerror=no;im.src=url});return im}
+// A JPEG of the strip of the photo between x0 and x1 (fractions of its width), at most max pixels on its long side.
+function cropShrink(im,x0,x1,max){const sw=im.naturalWidth*(x1-x0),sh=im.naturalHeight,k=Math.min(1,max/Math.max(sw,sh)),c=document.createElement("canvas");
+  c.width=Math.max(1,Math.round(sw*k));c.height=Math.max(1,Math.round(sh*k));c.getContext("2d").drawImage(im,im.naturalWidth*x0,0,sw,sh,0,0,c.width,c.height);
+  return new Promise(ok=>c.toBlob(ok,"image/jpeg",.85))}
+// Reads one strip. If the reader runs out of room or time, the strip is read as two halves (twice at most), so a packed bar still comes back whole.
+async function barRead(im,x0,x1,depth,run,st,ready){
+  const blob=ready||await cropShrink(im,x0,x1,1568);
+  if(!blob)throw Object.assign(new Error("photo"),{code:"photo"});
+  const data=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]);r.onerror=no;r.readAsDataURL(blob)});
+  const r=await fetch(SB+"/functions/v1/bar-pic",{method:"POST",headers:{...HDR,"Content-Type":"application/json"},body:JSON.stringify({image:{media_type:"image/jpeg",data}})});
+  const out=await r.json().catch(()=>({}));
+  if(run!==barRun)return{bottles:[],unknown:[]};
+  if((out.code==="too_long"||r.status===504||r.status===546)&&depth<2){
+    st.textContent="There are a lot of bottles here, so the photo is being read in sections. This takes a few minutes.";
+    const mid=(x0+x1)/2,ov=(x1-x0)*.04;
+    const l=await barRead(im,x0,mid+ov,depth+1,run,st),rt=await barRead(im,mid-ov,x1,depth+1,run,st);
+    return{bottles:[...l.bottles,...rt.bottles],unknown:[...l.unknown,...rt.unknown]};
+  }
+  if(!r.ok)throw Object.assign(new Error(out.code||("HTTP "+r.status)),{code:out.code||("HTTP "+r.status),cap:out.cap});
+  const place=o=>({...o,x:x0+Math.min(1,Math.max(0,+o.x||0))*(x1-x0),y:Math.min(1,Math.max(0,+o.y||0))});
+  return{bottles:(Array.isArray(out.bottles)?out.bottles:[]).map(place),unknown:(Array.isArray(out.unknown)?out.unknown:[]).map(place)};
+}
 function closeBar(){barRun++;$("bar").hidden=true;document.body.style.overflow=""}
 $("bar-close").addEventListener("click",closeBar);
 $("bar-file").addEventListener("change",async e=>{
@@ -432,17 +455,16 @@ $("bar-file").addEventListener("change",async e=>{
   const run=++barRun,st=$("bar-status"),list=$("bar-list"),wrap=$("bar-photo"),img=$("bar-img");
   list.textContent="";wrap.querySelectorAll(".x").forEach(x=>x.remove());img.hidden=true;
   $("bar").hidden=false;$("bar").scrollTop=0;document.body.style.overflow="hidden";
-  st.textContent="Reading the photo. This can take up to a minute.";
+  st.textContent="Reading the photo carefully. A full bar can take a couple of minutes.";
   try{
-    let blob;try{blob=await shrink(f,1568)}catch{blob=null}
-    if(!blob)throw Object.assign(new Error("photo"),{code:"photo"});
-    if(barUrl)URL.revokeObjectURL(barUrl);barUrl=URL.createObjectURL(blob);img.src=barUrl;img.hidden=false;
-    const data=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]);r.onerror=no;r.readAsDataURL(blob)});
-    const r=await fetch(SB+"/functions/v1/bar-pic",{method:"POST",headers:{...HDR,"Content-Type":"application/json"},body:JSON.stringify({image:{media_type:"image/jpeg",data}})});
-    const out=await r.json().catch(()=>({}));
+    let pic;try{pic=await loadImg(f)}catch{pic=null}
+    const whole=pic&&await cropShrink(pic,0,1,1568);
+    if(!whole)throw Object.assign(new Error("photo"),{code:"photo"});
+    if(barUrl)URL.revokeObjectURL(barUrl);barUrl=URL.createObjectURL(whole);img.src=barUrl;img.hidden=false;
+    const out=await barRead(pic,0,1,0,run,st,whole);
     if(run!==barRun)return;
-    if(!r.ok)throw Object.assign(new Error(out.code||("HTTP "+r.status)),{code:out.code,cap:out.cap});
-    const found=Array.isArray(out.bottles)?out.bottles:[],unknown=Array.isArray(out.unknown)?out.unknown:[];
+    const found=out.bottles,unknown=[];
+    for(const u of out.unknown)if(!unknown.some(v=>Math.abs(v.x-u.x)<.02&&Math.abs(v.y-u.y)<.03))unknown.push(u);
     for(const u of unknown){const x=h("span",{class:"x"},"✕");x.setAttribute("aria-hidden","true");x.style.left=(Math.min(1,Math.max(0,+u.x||0))*100)+"%";x.style.top=(Math.min(1,Math.max(0,+u.y||0))*100)+"%";wrap.append(x)}
     const seen=new Set();
     for(const it of found){const k=norm(it.name);if(!k||seen.has(k))continue;seen.add(k);list.append(barRow(it))}
