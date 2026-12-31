@@ -241,7 +241,7 @@ const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",ma
 const num=(v,d=0)=>{const n=parseFloat(String(v).replace(/[^0-9.]/g,""));return isFinite(n)?n:d};
 function h(tag,props,...kids){const e=document.createElement(tag);for(const k in props||{}){if(k==="class")e.className=props[k];else if(k in e)e[k]=props[k];else e.setAttribute(k,props[k])}for(const c of kids)if(c!=null)e.append(c);return e}
 
-const BUILD="b11";
+const BUILD="b12";
 const SB="https://fshrvjskhmxaacswnjax.supabase.co";
 const KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZzaHJ2anNraG14YWFjc3duamF4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1MjczMDYsImV4cCI6MjExMjEwMzMwNn0.3lcj948hBzt6yJ57_u0WLwyYz5Kj8D6jduBbp3TKH_Y";
 const BUCKET="spirits-photos",CACHE="spirits-cabinet-cache-v1";
@@ -405,6 +405,7 @@ const START_MS=30000,POLL_MS=2500,POLL_TIMEOUT_MS=8000,MAX_MISSES=3;
 const POLL_DOWN_MS=5000; // how often to check while the connection is down
 let barDown=0; // readers whose checks are failing right now
 const PER=5,AGENTS=6; // bottles per reader, and how many readers work at once
+const SPLIT_AT=6,STRIPS=5,STRIP_EXTRA=.125,EDGE=.015; // from this many bottles the count is redone in strips; each strip is a fifth plus this share of a fifth on each side; a box this close to a cut edge is a sliced bottle
 const norm=t=>String(t||"").toLowerCase().replace(/[^a-z0-9]+/g,"");
 function barError(e){const c=e&&e.code;
   if(c==="daily_cap")return "Today's limit of "+(e.cap||"")+" bar pics is used up. It starts over at midnight UTC.";
@@ -531,6 +532,29 @@ $("bar-file").addEventListener("change",async e=>{
     if(run!==barRun)return;
     if(loc.code==="daily_cap")throw Object.assign(new Error(loc.code),{code:loc.code,cap:loc.cap});
     if(Array.isArray(loc.boxes)){kind=loc.kind;boxes=loc.boxes.map(b=>({x0:+b.x0||0,y0:+b.y0||0,x1:+b.x1||0,y1:+b.y1||0})).filter(b=>b.x1>b.x0&&b.y1>b.y0)}
+    // Six or more: one agent is not trusted to count a crowd. The part of the photo that holds the bottles is cut into five
+    // strips at the true fifths, each widened by an eighth of a fifth on both sides (so neighbours share a zone a quarter of a
+    // fifth wide), and five agents count their own strip at the same time.
+    if(boxes.length>=SPLIT_AT){
+      st.textContent="Found "+boxes.length+" bottles at first look. Counting them more closely in "+STRIPS+" strips.";
+      const m=.08,area={x0:Math.max(0,Math.min(...boxes.map(b=>b.x0))-m),y0:Math.max(0,Math.min(...boxes.map(b=>b.y0))-m),x1:Math.min(1,Math.max(...boxes.map(b=>b.x1))+m),y1:Math.min(1,Math.max(...boxes.map(b=>b.y1))+m)};
+      const aw=area.x1-area.x0,ah=area.y1-area.y0,fifth=1/STRIPS,ext=fifth*STRIP_EXTRA;
+      const strips=await Promise.all(Array.from({length:STRIPS},async(_,i)=>{
+        const a=Math.max(0,i*fifth-ext),b=Math.min(1,(i+1)*fifth+ext);
+        try{const blob=await cropShrink(pic,area,a,b,1568,2);
+          const o=await barCall({mode:"locate",part:true,image:{media_type:"image/jpeg",data:await b64(blob)}},run);
+          if(!Array.isArray(o.boxes))return[];
+          // A box that touches a cut edge is a sliced bottle. Its whole self is in the neighbouring strip or, if it is too big for that, in the first look.
+          return o.boxes.filter(q=>!(i>0&&(+q.x0||0)<EDGE)&&!(i<STRIPS-1&&(+q.x1||0)>1-EDGE))
+            .map(q=>({x0:area.x0+(a+(+q.x0||0)*(b-a))*aw,x1:area.x0+(a+(+q.x1||0)*(b-a))*aw,y0:area.y0+(+q.y0||0)*ah,y1:area.y0+(+q.y1||0)*ah})).filter(q=>q.x1>q.x0&&q.y1>q.y0);
+        }catch{return[]}
+      }));
+      if(run!==barRun)return;
+      // Merge: the strips' boxes first (they saw more detail), then any first-look box that no kept box already covers.
+      const same=(p,q)=>{const ix=Math.min(p.x1,q.x1)-Math.max(p.x0,q.x0),iy=Math.min(p.y1,q.y1)-Math.max(p.y0,q.y0);return ix>0&&iy>0&&ix*iy>.5*Math.min((p.x1-p.x0)*(p.y1-p.y0),(q.x1-q.x0)*(q.y1-q.y0))};
+      const merged=[];for(const q of[...strips.flat(),...boxes])if(!merged.some(v=>same(v,q)))merged.push(q);
+      boxes=merged;
+    }
     let g=all,found=[],marks=[],failed=0,total=0,tolX=.012,tolY=.03;
     if(!boxes.length){
       // Nothing to cut around: read the whole photo as one, the old way.
@@ -538,9 +562,11 @@ $("bar-file").addEventListener("change",async e=>{
       const o=await barRead(pic,all,0,1,0,run,st);if(run!==barRun)return;found=o.bottles;marks=o.unknown;
     }else{
       // Step 2: one reader per group of about five bottles, all working at the same time, each on its own close-up cut from the full-size photo.
-      const{groups,wMed,hMed}=barGroups(boxes,kind);total=groups.length;
+      let{groups,wMed,hMed}=barGroups(boxes,kind);
       const pad=Math.max(.03,wMed);
       g={x0:Math.max(0,Math.min(...boxes.map(b=>b.x0))-pad),y0:Math.max(0,Math.min(...boxes.map(b=>b.y0))-pad),x1:Math.min(1,Math.max(...boxes.map(b=>b.x1))+pad),y1:Math.min(1,Math.max(...boxes.map(b=>b.y1))+pad)};
+      if(boxes.length<SPLIT_AT)groups=[{n:boxes.length,crop:g,own:all}]; // fewer than six: one batch, one agent, one close-up
+      total=groups.length;
       const zoom=await cropShrink(pic,g,0,1,1568);if(zoom)show(zoom);
       let done=0;const say=()=>{st.textContent="Counted "+boxes.length+(boxes.length===1?" bottle":" bottles")+". Reading "+(total===1?"them":"them in "+total+" groups of about five")+": "+done+" of "+total+" done."};say();
       const queue=groups.map((grp,i)=>({grp,i})),got=[];let fatal=null,lastErr=null;
