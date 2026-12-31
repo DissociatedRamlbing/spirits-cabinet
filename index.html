@@ -207,6 +207,12 @@ button.card:hover{border-color:var(--accent)}
 <style>
 .barphoto{position:relative;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface);line-height:0}
 .barphoto img{display:block;width:100%;height:auto}
+.barphoto .x.sel{outline:2px solid #e3170a;outline-offset:4px;border-radius:50%;background:rgba(255,255,255,.55)}
+.xmenu{border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:10px 12px;display:flex;flex-direction:column;gap:10px}
+.xmenu .row3{display:flex;gap:6px;flex-wrap:wrap}
+.xmenu .btn{padding:9px 12px;font-size:14px}
+.shotbtn{position:relative;overflow:hidden;display:inline-block}
+.shotbtn input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .barphoto .x{position:absolute;transform:translate(-50%,-50%);color:#e3170a;font:800 11px/1 var(--body);text-shadow:0 0 1.5px #fff,0 0 1.5px #fff,0 0 1.5px #fff;pointer-events:none}
 .found{display:flex;flex-direction:column}
 .hit{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
@@ -225,6 +231,20 @@ button.card:hover{border-color:var(--accent)}
     </div>
     <div class="barphoto" id="bar-photo"><img id="bar-img" alt="The photo being read" hidden></div>
     <p class="hint" id="bar-status" role="status"></p>
+    <div class="xmenu" id="x-menu" hidden>
+      <p class="hint" id="x-msg">Marked bottle selected (ringed on the photo). What do you want to do with it?</p>
+      <div class="row3">
+        <label class="btn go shotbtn" id="x-shot">Take close-up<input id="x-file" type="file" accept="image/*" aria-label="Take or choose a close-up photo of this bottle"></label>
+        <button class="btn" id="x-type" type="button">Type the name</button>
+        <button class="btn" id="x-remove" type="button">Remove mark</button>
+      </div>
+      <div id="x-form" hidden>
+        <div class="f"><label for="x-name">Bottle name</label><input id="x-name" autocomplete="off"></div>
+        <div class="f" style="margin-top:8px"><label for="x-kind">Type</label><select id="x-kind"></select></div>
+        <button class="btn go" id="x-add" type="button" style="margin-top:10px">Add to the list</button>
+      </div>
+    </div>
+    <button class="btn" id="x-clear" type="button" hidden>Clear all X's</button>
     <p class="note" id="bar-net" role="status" hidden>Connection lost. Nothing is lost: the readers' answers are saved, and this screen will collect them as soon as the connection is back. Keep it open.</p>
     <div class="found" id="bar-list"></div>
   </div>
@@ -243,7 +263,7 @@ const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",ma
 const num=(v,d=0)=>{const n=parseFloat(String(v).replace(/[^0-9.]/g,""));return isFinite(n)?n:d};
 function h(tag,props,...kids){const e=document.createElement(tag);for(const k in props||{}){if(k==="class")e.className=props[k];else if(k in e)e[k]=props[k];else e.setAttribute(k,props[k])}for(const c of kids)if(c!=null)e.append(c);return e}
 
-const BUILD="b13";
+const BUILD="b14";
 const SB="https://fshrvjskhmxaacswnjax.supabase.co";
 const KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZzaHJ2anNraG14YWFjc3duamF4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1MjczMDYsImV4cCI6MjExMjEwMzMwNn0.3lcj948hBzt6yJ57_u0WLwyYz5Kj8D6jduBbp3TKH_Y";
 const BUCKET="spirits-photos",CACHE="spirits-cabinet-cache-v1";
@@ -409,7 +429,18 @@ $("del").addEventListener("click",async()=>{
 });
 
 /* ---------- bar pic ---------- */
-let barUrl=null,barRun=0;
+let barUrl=null,barRun=0,barNames=new Set(),barTail="",xSel=null,xBusy=false;
+// The line under the photo, rebuilt from what is on screen now: rows in the list, X's still on the photo.
+function barSummary(){
+  const n=$("bar-list").children.length,x=$("bar-photo").querySelectorAll(".x").length;
+  $("bar-status").textContent=(n?n+(n===1?" bottle":" bottles")+" identified.":"No bottles could be identified in this photo.")+(x?" "+x+" it couldn't identify "+(x===1?"is":"are")+" marked with a red ✕ on the photo; the marks are approximate. Tap a mark to clear it.":"")+barTail;
+  $("x-clear").hidden=!x;
+}
+function xPick(el){if(xSel)xSel.classList.remove("sel");xSel=el||null;if(xSel)xSel.classList.add("sel");
+  $("x-menu").hidden=!xSel;$("x-form").hidden=true;$("x-name").value="";if(xSel)$("x-msg").textContent="Marked bottle selected (ringed on the photo). What do you want to do with it?"}
+function xDone(){if(xSel)xSel.remove();xSel=null;$("x-menu").hidden=true;barSummary()}
+// A bottle named for a mark: into the list (unless it is there already), and the mark goes.
+function xResolve(it){const k=norm(it.name);if(k&&!barNames.has(k)){barNames.add(k);$("bar-list").prepend(barRow(it))}xDone()}
 const START_MS=30000,POLL_MS=2500,POLL_TIMEOUT_MS=8000,MAX_MISSES=3;
 const POLL_DOWN_MS=5000; // how often to check while the connection is down
 let barDown=0; // readers whose checks are failing right now
@@ -521,12 +552,37 @@ function barGroups(boxes,kind){
   }
   return{groups,wMed,hMed};
 }
-function closeBar(){barRun++;$("bar-net").hidden=true;$("bar").hidden=true;document.body.style.overflow=""}
+function closeBar(){barRun++;xPick(null);$("bar-net").hidden=true;$("bar").hidden=true;document.body.style.overflow=""}
 $("bar-close").addEventListener("click",closeBar);
+/* ---------- clearing X marks ---------- */
+// The marks are small and crowded, so a tap on the photo picks the nearest one within reach; a tap on open space lets go.
+$("bar-photo").addEventListener("click",e=>{if(xBusy)return;let best=null,d=44;
+  for(const x of $("bar-photo").querySelectorAll(".x")){const r=x.getBoundingClientRect(),q=Math.hypot(e.clientX-(r.left+r.width/2),e.clientY-(r.top+r.height/2));if(q<d){d=q;best=x}}
+  xPick(best===xSel?null:best)});
+$("x-remove").addEventListener("click",()=>{if(!xBusy)xDone()});
+$("x-clear").addEventListener("click",()=>{if(xBusy)return;$("bar-photo").querySelectorAll(".x").forEach(x=>x.remove());xSel=null;$("x-menu").hidden=true;barSummary()});
+$("x-type").addEventListener("click",()=>{if(xBusy)return;$("x-form").hidden=false;$("x-name").focus()});
+$("x-add").addEventListener("click",()=>{const name=$("x-name").value.trim();if(!name){$("x-name").focus();return}xResolve({name,producer:"",type:$("x-kind").value,age:"",nom:""})});
+// Take close-up: one new photo of just that bottle, read by one agent. The bottle nearest the middle of the frame is taken as the answer.
+$("x-file").addEventListener("change",async e=>{
+  const f=e.target.files[0];e.target.value="";if(!f||!xSel||xBusy)return;
+  const run=barRun,msg=$("x-msg");xBusy=true;$("x-form").hidden=true;msg.textContent="Reading the close-up.";
+  try{
+    let blob;try{blob=await shrink(f,1568)}catch{blob=null}
+    if(!blob)throw Object.assign(new Error("photo"),{code:"photo"});
+    const out=await barCall({image:{media_type:"image/jpeg",data:await b64(blob)},expect:1},run);
+    if(run!==barRun)return;
+    if(out.code)throw Object.assign(new Error(out.code),{code:out.code,cap:out.cap});
+    const hits=(Array.isArray(out.bottles)?out.bottles:[]).filter(q=>q&&q.name).sort((p,q)=>Math.hypot((+p.x||0)-.5,(+p.y||0)-.5)-Math.hypot((+q.x||0)-.5,(+q.y||0)-.5));
+    if(hits.length){xBusy=false;xResolve(hits[0])}
+    else msg.textContent="The close-up couldn't be identified either. Try again closer or from another angle with the label facing you, or type the name.";
+  }catch(err){if(run===barRun)msg.textContent=barError(err)}
+  finally{xBusy=false}
+});
 $("bar-file").addEventListener("change",async e=>{
   const f=e.target.files[0];e.target.value="";if(!f)return;
   const run=++barRun,st=$("bar-status"),list=$("bar-list"),wrap=$("bar-photo"),img=$("bar-img");
-  list.textContent="";wrap.querySelectorAll(".x").forEach(x=>x.remove());img.hidden=true;
+  list.textContent="";wrap.querySelectorAll(".x").forEach(x=>x.remove());img.hidden=true;xPick(null);$("x-clear").hidden=true;barTail="";
   $("bar").hidden=false;$("bar").scrollTop=0;document.body.style.overflow="hidden";
   const show=blob=>{if(barUrl)URL.revokeObjectURL(barUrl);barUrl=URL.createObjectURL(blob);img.src=barUrl;img.hidden=false};
   st.textContent="Counting the bottles.";
@@ -602,10 +658,10 @@ $("bar-file").addEventListener("change",async e=>{
     for(const u of marks)if(!unknown.some(v=>near(u,v))&&!(total&&found.some(v=>near(u,v))))unknown.push(u);
     const gw=g.x1-g.x0,gh=g.y1-g.y0,pct=(v,o,d)=>(Math.min(1,Math.max(0,(v-o)/d))*100)+"%";
     for(const u of unknown){const x=h("span",{class:"x"},"✕");x.setAttribute("aria-hidden","true");x.style.left=pct(u.x,g.x0,gw);x.style.top=pct(u.y,g.y0,gh);wrap.append(x)}
-    const seen=new Set();
-    for(const it of found){const k=norm(it.name);if(!k||seen.has(k))continue;seen.add(k);list.append(barRow(it))}
-    const n=seen.size;
-    st.textContent=(n?n+(n===1?" bottle":" bottles")+" identified.":"No bottles could be identified in this photo.")+(unknown.length?" "+unknown.length+" it couldn't identify "+(unknown.length===1?"is":"are")+" marked with a red ✕ on the photo; the marks are approximate.":"")+(failed?" "+failed+" of the "+total+" groups couldn't be read, so some bottles are missing. Take the picture again to retry.":"");
+    barNames=new Set();
+    for(const it of found){const k=norm(it.name);if(!k||barNames.has(k))continue;barNames.add(k);list.append(barRow(it))}
+    barTail=failed?" "+failed+" of the "+total+" groups couldn't be read, so some bottles are missing. Take the picture again to retry.":"";
+    barSummary();
   }catch(err){if(run===barRun)st.textContent=barError(err)}
 });
 
@@ -635,7 +691,7 @@ async function checkBuild(){
 }
 
 /* ---------- boot ---------- */
-for(const t of TYPES)$("f-type").append(h("option",{value:t},t));
+for(const t of TYPES){$("f-type").append(h("option",{value:t},t));$("x-kind").append(h("option",{value:t},t))}
 $("q").addEventListener("input",e=>{ui.q=e.target.value;render()});
 $("sort").addEventListener("change",e=>{ui.sort=e.target.value;render()});
 $("f-type").addEventListener("change",nomVis);
