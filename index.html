@@ -254,6 +254,7 @@ button.card:hover{border-color:var(--accent)}
     <button class="btn" id="x-clear" type="button" hidden>Clear all X's</button>
     <p class="note" id="bar-net" role="status" hidden>Connection lost. Nothing is lost: the readers' answers are saved, and this screen will collect them as soon as the connection is back. Keep it open.</p>
     <div class="found" id="bar-list"></div>
+    <button class="btn go" id="bar-done" type="button" hidden>Done</button>
   </div>
 </section>
 
@@ -270,7 +271,7 @@ const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",ma
 const num=(v,d=0)=>{const n=parseFloat(String(v).replace(/[^0-9.]/g,""));return isFinite(n)?n:d};
 function h(tag,props,...kids){const e=document.createElement(tag);for(const k in props||{}){if(k==="class")e.className=props[k];else if(k in e)e[k]=props[k];else e.setAttribute(k,props[k])}for(const c of kids)if(c!=null)e.append(c);return e}
 
-const BUILD="b16";
+const BUILD="b17";
 const SB="https://fshrvjskhmxaacswnjax.supabase.co";
 const KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZzaHJ2anNraG14YWFjc3duamF4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1MjczMDYsImV4cCI6MjExMjEwMzMwNn0.3lcj948hBzt6yJ57_u0WLwyYz5Kj8D6jduBbp3TKH_Y";
 const BUCKET="spirits-photos",CACHE="spirits-cabinet-cache-v1";
@@ -442,6 +443,7 @@ function barSummary(){
   const n=$("bar-list").children.length,x=$("bar-photo").querySelectorAll(".x").length;
   $("bar-status").textContent=(n?n+(n===1?" bottle":" bottles")+" identified.":"No bottles could be identified in this photo.")+(x?" "+x+" it couldn't identify "+(x===1?"is":"are")+" marked with a red ✕ on the photo; the marks are approximate. Tap a mark to clear it.":"")+barTail;
   $("x-clear").hidden=!x;
+  $("bar-done").hidden=false;
 }
 function xPick(el){if(xSel)xSel.classList.remove("sel");xSel=el||null;if(xSel)xSel.classList.add("sel");
   $("x-menu").hidden=!xSel;$("x-form").hidden=true;$("x-name").value="";if(xSel)$("x-msg").textContent="Marked bottle selected (ringed on the photo). What do you want to do with it?"}
@@ -577,6 +579,7 @@ function barGroups(boxes,kind){
 }
 function closeBar(){barRun++;xPick(null);$("bar-net").hidden=true;$("bar").hidden=true;document.body.style.overflow=""}
 $("bar-close").addEventListener("click",closeBar);
+$("bar-done").addEventListener("click",closeBar); // same as Close: back to the cabinet, which already holds every change made here
 /* ---------- clearing X marks ---------- */
 // The marks are small and crowded, so a tap on the photo picks the nearest one within reach; a tap on open space lets go.
 $("bar-photo").addEventListener("click",e=>{if(xBusy)return;let best=null,d=44;
@@ -605,7 +608,7 @@ $("x-file").addEventListener("change",async e=>{
 $("bar-file").addEventListener("change",async e=>{
   const f=e.target.files[0];e.target.value="";if(!f)return;
   const run=++barRun,st=$("bar-status"),list=$("bar-list"),wrap=$("bar-photo"),img=$("bar-img");
-  list.textContent="";wrap.querySelectorAll(".x").forEach(x=>x.remove());img.hidden=true;xPick(null);$("x-clear").hidden=true;barTail="";
+  list.textContent="";wrap.querySelectorAll(".x").forEach(x=>x.remove());img.hidden=true;xPick(null);$("x-clear").hidden=true;$("bar-done").hidden=true;barTail="";
   $("bar").hidden=false;$("bar").scrollTop=0;document.body.style.overflow="hidden";
   const show=blob=>{if(barUrl)URL.revokeObjectURL(barUrl);barUrl=URL.createObjectURL(blob);img.src=barUrl;img.hidden=false};
   st.textContent="Counting the bottles.";
