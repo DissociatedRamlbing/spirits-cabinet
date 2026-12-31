@@ -272,7 +272,7 @@ const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",ma
 const num=(v,d=0)=>{const n=parseFloat(String(v).replace(/[^0-9.]/g,""));return isFinite(n)?n:d};
 function h(tag,props,...kids){const e=document.createElement(tag);for(const k in props||{}){if(k==="class")e.className=props[k];else if(k in e)e[k]=props[k];else e.setAttribute(k,props[k])}for(const c of kids)if(c!=null)e.append(c);return e}
 
-const BUILD="b18";
+const BUILD="b19";
 const SB="https://fshrvjskhmxaacswnjax.supabase.co";
 const KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZzaHJ2anNraG14YWFjc3duamF4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1MjczMDYsImV4cCI6MjExMjEwMzMwNn0.3lcj948hBzt6yJ57_u0WLwyYz5Kj8D6jduBbp3TKH_Y";
 const BUCKET="spirits-photos",CACHE="spirits-cabinet-cache-v1";
@@ -326,13 +326,13 @@ function render(){
   $("t-bottles").textContent=loaded?onHand:"–";
   $("t-spent").textContent=loaded?money(total):"–";
   $("t-rating").textContent=rated.length?(rated.reduce((s,b)=>s+b.rating,0)/rated.length).toFixed(1)+" ★":"–";
-  const counts={};for(const b of stock)counts[b.type]=(counts[b.type]||0)+1;
+  const counts={};for(const b of stock)counts[b.type]=(counts[b.type]||0)+num(b.onHand); // bottles on hand per type
   const chips=$("chips");chips.textContent="";
-  const used=["All",...TYPES.filter(t=>counts[t]),...Object.keys(counts).filter(t=>!TYPES.includes(t))];
+  const used=["All",...Object.keys(counts).sort((a,b)=>counts[b]-counts[a]||a.localeCompare(b))]; // most bottles on hand first
   if(gone.length)used.push("Finished");
   if(wants.length)used.push("Want list");
   if(!used.includes(ui.type))ui.type="All";
-  for(const t of used){const c=h("button",{class:"chip",type:"button"},t,h("small",null,String(t==="All"?stock.length:t==="Want list"?wants.length:t==="Finished"?gone.length:counts[t])));c.setAttribute("aria-pressed",String(ui.type===t));c.addEventListener("click",()=>{ui.type=t;render()});chips.append(c)}
+  for(const t of used){const c=h("button",{class:"chip",type:"button"},t,h("small",null,String(t==="All"?onHand:t==="Want list"?wants.length:t==="Finished"?gone.length:counts[t])));c.setAttribute("aria-pressed",String(ui.type===t));c.addEventListener("click",()=>{ui.type=t;render()});chips.append(c)}
   const q=ui.q.trim().toLowerCase();
   const special=ui.type==="All"||ui.type==="Want list"||ui.type==="Finished";
   let shown=(ui.type==="Want list"?wants:ui.type==="Finished"?gone:stock).filter(b=>(special||b.type===ui.type)&&(!q||[b.name,b.producer,b.notes,b.type,b.age,b.nom].join(" ").toLowerCase().includes(q)));
@@ -350,7 +350,7 @@ function render(){
   const groups=[...new Set([...TYPES,...shown.map(b=>b.type)])];
   for(const t of groups){const items=shown.filter(b=>b.type===t);if(!items.length)continue;
     const g=h("div",{class:"grid"});items.forEach(b=>g.append(card(b)));
-    main.append(h("section",{class:"shelf"},h("h2",null,t,h("small",null,items.length+(items.length===1?" bottle":" bottles"))),g))}
+    main.append(h("section",{class:"shelf"},h("h2",null,t,h("small",null,(n=>n+(n===1?" bottle":" bottles"))(ui.type==="Want list"||ui.type==="Finished"?items.length:items.reduce((t2,b)=>t2+num(b.onHand),0)))),g))}
 }
 
 /* ---------- edit sheet ---------- */
