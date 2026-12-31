@@ -270,7 +270,7 @@ const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",ma
 const num=(v,d=0)=>{const n=parseFloat(String(v).replace(/[^0-9.]/g,""));return isFinite(n)?n:d};
 function h(tag,props,...kids){const e=document.createElement(tag);for(const k in props||{}){if(k==="class")e.className=props[k];else if(k in e)e[k]=props[k];else e.setAttribute(k,props[k])}for(const c of kids)if(c!=null)e.append(c);return e}
 
-const BUILD="b15";
+const BUILD="b16";
 const SB="https://fshrvjskhmxaacswnjax.supabase.co";
 const KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZzaHJ2anNraG14YWFjc3duamF4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1MjczMDYsImV4cCI6MjExMjEwMzMwNn0.3lcj948hBzt6yJ57_u0WLwyYz5Kj8D6jduBbp3TKH_Y";
 const BUCKET="spirits-photos",CACHE="spirits-cabinet-cache-v1";
@@ -469,32 +469,27 @@ function barRow(it){
   const side=h("div",{class:"acts"});
   const fail=e=>{$("bar-status").textContent=explain(e)};
   const patch=(id,body)=>api("/rest/v1/sc_bottles?id=eq."+id,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,updated_at:new Date().toISOString()})});
-  // A bottle that is in the cabinet: its count on hand, with − and + that save straight away.
-  const counter=(id,n)=>{
+  // A bottle that is already on either list: its count on hand, with − and + that save straight away.
+  // On the want list the count is 0; the first + means it has been bought, so it moves into the cabinet.
+  const counter=(id,n,want)=>{
     side.className="cnt";side.textContent="";
-    const minus=h("button",{type:"button"},"−"),plus=h("button",{type:"button"},"+"),num_=h("b",null,String(n)),cap=h("small",null,n>0?"on hand":"finished");
+    const word=()=>n>0?"on hand":want?"want list":"finished";
+    const minus=h("button",{type:"button"},"−"),plus=h("button",{type:"button"},"+"),num_=h("b",null,String(n)),cap=h("small",null,word());
     minus.setAttribute("aria-label","One fewer on hand");plus.setAttribute("aria-label","One more on hand");minus.disabled=n<1;
     const set=async v=>{if(v<0)return;minus.disabled=plus.disabled=true;
-      try{await patch(id,{on_hand:v});n=v;num_.textContent=String(n);cap.textContent=n>0?"on hand":"finished";refresh()}catch(e){fail(e)}
+      try{await patch(id,want&&v>0?{on_hand:v,wanted:false}:{on_hand:v});if(v>0)want=false;n=v;num_.textContent=String(n);cap.textContent=word();refresh()}catch(e){fail(e)}
       finally{plus.disabled=false;minus.disabled=n<1}};
     minus.addEventListener("click",()=>set(n-1));plus.addEventListener("click",()=>set(n+1));
     side.append(minus,h("span",null,num_,cap),plus);
   };
-  // A bottle on the want list: say so, and offer to move it into the cabinet.
-  const wanted=id=>{
-    side.className="acts";side.textContent="";
-    const own=h("button",{class:"btn go",type:"button"},"Own it");
-    own.addEventListener("click",async()=>{own.disabled=true;try{await patch(id,{wanted:false,on_hand:1});counter(id,1);refresh()}catch(e){own.disabled=false;fail(e)}});
-    side.append(h("span",{class:"done"},"On want list"),own);
-  };
   const have=bottles.find(x=>norm(x.name)===norm(it.name));
-  if(have&&have.id){if(have.wanted)wanted(have.id);else counter(have.id,num(have.onHand))}
+  if(have&&have.id)counter(have.id,have.wanted?0:num(have.onHand),!!have.wanted);
   else{
     const own=h("button",{class:"btn go",type:"button"},"Own it"),want=h("button",{class:"btn",type:"button"},"Want it");
     const add=async isOwn=>{own.disabled=want.disabled=true;
       try{const made=await api("/rest/v1/sc_bottles",{method:"POST",headers:{"Content-Type":"application/json",Prefer:"return=representation"},body:JSON.stringify({name:it.name,producer:it.producer||"",type:TYPES.includes(it.type)?it.type:"Other",age:it.age||"",on_hand:isOwn?1:0,wanted:!isOwn,nom:it.type==="Tequila"&&it.nom||"",nom_unverified:!!(it.type==="Tequila"&&it.nom)})});
         const id=Array.isArray(made)&&made[0]&&made[0].id;
-        if(id){if(isOwn)counter(id,1);else wanted(id)}else{side.className="done";side.textContent=isOwn?"Added to cabinet":"Added to want list"}
+        if(id)counter(id,isOwn?1:0,!isOwn);else{side.className="done";side.textContent=isOwn?"Added to cabinet":"Added to want list"}
         refresh()}
       catch(e){own.disabled=want.disabled=false;fail(e)}};
     own.addEventListener("click",()=>add(true));want.addEventListener("click",()=>add(false));side.append(own,want);
