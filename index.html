@@ -182,6 +182,8 @@ button.card:hover{border-color:var(--accent)}
       <div class="f"><label for="f-onhand">Bottles on hand</label>
         <div class="step"><button type="button" id="minus" aria-label="One fewer">−</button><input id="f-onhand" inputmode="numeric" value="1"><button type="button" id="plus" aria-label="One more">+</button></div></div>
     </div>
+    <button class="btn" id="empty" type="button" hidden>Empty: I finished one</button>
+    <p class="hint" id="empty-hint"></p>
     <label class="chk"><input type="checkbox" id="f-wanted"> On my want list (I don't own it yet)</label>
     <div class="f"><label for="f-notes">Tasting notes</label><textarea id="f-notes" rows="3"></textarea></div>
     <div class="buys">
@@ -241,7 +243,7 @@ const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",ma
 const num=(v,d=0)=>{const n=parseFloat(String(v).replace(/[^0-9.]/g,""));return isFinite(n)?n:d};
 function h(tag,props,...kids){const e=document.createElement(tag);for(const k in props||{}){if(k==="class")e.className=props[k];else if(k in e)e[k]=props[k];else e.setAttribute(k,props[k])}for(const c of kids)if(c!=null)e.append(c);return e}
 
-const BUILD="b12";
+const BUILD="b13";
 const SB="https://fshrvjskhmxaacswnjax.supabase.co";
 const KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZzaHJ2anNraG14YWFjc3duamF4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1MjczMDYsImV4cCI6MjExMjEwMzMwNn0.3lcj948hBzt6yJ57_u0WLwyYz5Kj8D6jduBbp3TKH_Y";
 const BUCKET="spirits-photos",CACHE="spirits-cabinet-cache-v1";
@@ -252,7 +254,7 @@ async function api(path,opt={}){
   if(!r.ok){let m="";try{m=(await r.json()).message||""}catch{}throw new Error(m||("HTTP "+r.status))}
   return r.status===204?null:r.json().catch(()=>null);
 }
-const fromRow=r=>({id:r.id,name:r.name,producer:r.producer,type:r.type,age:r.age,abv:r.abv,onHand:r.on_hand,rating:r.rating,notes:r.notes,photoId:r.photo_path,purchases:r.purchases||[],wanted:!!r.wanted,nom:r.nom||"",nomUnverified:!!r.nom_unverified,photoUrl:r.photo_url||"",photoSource:r.photo_source||"",infoChecked:!!r.info_checked,createdAt:Date.parse(r.created_at)||0});
+const fromRow=r=>({id:r.id,name:r.name,producer:r.producer,type:r.type,age:r.age,abv:r.abv,onHand:r.on_hand,rating:r.rating,notes:r.notes,photoId:r.photo_path,purchases:r.purchases||[],wanted:!!r.wanted,nom:r.nom||"",nomUnverified:!!r.nom_unverified,photoUrl:r.photo_url||"",photoSource:r.photo_source||"",infoChecked:!!r.info_checked,emptied:r.emptied||0,lastEmptied:r.last_emptied||null,createdAt:Date.parse(r.created_at)||0});
 async function refresh(){
   try{const rows=await api("/rest/v1/sc_bottles?select=*");bottles=rows.map(fromRow);loaded=true;failed=false;note("");
     try{localStorage.setItem(CACHE,JSON.stringify(bottles))}catch{}}
@@ -290,19 +292,21 @@ function card(b,example){
 }
 
 function render(){
-  const all=bottles,wants=all.filter(b=>b.wanted),list=all.filter(b=>!b.wanted);
+  const all=bottles,wants=all.filter(b=>b.wanted),list=all.filter(b=>!b.wanted),stock=list.filter(b=>num(b.onHand)>0),gone=list.filter(b=>num(b.onHand)<1);
   const onHand=list.reduce((s,b)=>s+num(b.onHand),0),total=list.reduce((s,b)=>s+spent(b),0),rated=list.filter(b=>b.rating);
   $("t-bottles").textContent=loaded?onHand:"–";
   $("t-spent").textContent=loaded?money(total):"–";
   $("t-rating").textContent=rated.length?(rated.reduce((s,b)=>s+b.rating,0)/rated.length).toFixed(1)+" ★":"–";
-  const counts={};for(const b of list)counts[b.type]=(counts[b.type]||0)+1;
+  const counts={};for(const b of stock)counts[b.type]=(counts[b.type]||0)+1;
   const chips=$("chips");chips.textContent="";
   const used=["All",...TYPES.filter(t=>counts[t]),...Object.keys(counts).filter(t=>!TYPES.includes(t))];
+  if(gone.length)used.push("Finished");
   if(wants.length)used.push("Want list");
   if(!used.includes(ui.type))ui.type="All";
-  for(const t of used){const c=h("button",{class:"chip",type:"button"},t,h("small",null,String(t==="All"?list.length:t==="Want list"?wants.length:counts[t])));c.setAttribute("aria-pressed",String(ui.type===t));c.addEventListener("click",()=>{ui.type=t;render()});chips.append(c)}
+  for(const t of used){const c=h("button",{class:"chip",type:"button"},t,h("small",null,String(t==="All"?stock.length:t==="Want list"?wants.length:t==="Finished"?gone.length:counts[t])));c.setAttribute("aria-pressed",String(ui.type===t));c.addEventListener("click",()=>{ui.type=t;render()});chips.append(c)}
   const q=ui.q.trim().toLowerCase();
-  let shown=(ui.type==="Want list"?wants:list).filter(b=>(ui.type==="All"||ui.type==="Want list"||b.type===ui.type)&&(!q||[b.name,b.producer,b.notes,b.type,b.age,b.nom].join(" ").toLowerCase().includes(q)));
+  const special=ui.type==="All"||ui.type==="Want list"||ui.type==="Finished";
+  let shown=(ui.type==="Want list"?wants:ui.type==="Finished"?gone:stock).filter(b=>(special||b.type===ui.type)&&(!q||[b.name,b.producer,b.notes,b.type,b.age,b.nom].join(" ").toLowerCase().includes(q)));
   const by={name:(a,b)=>String(a.name).localeCompare(String(b.name)),rating:(a,b)=>(b.rating||0)-(a.rating||0),
     price:(a,b)=>num((lastBuy(b)||{}).price)-num((lastBuy(a)||{}).price),new:(a,b)=>(b.createdAt||0)-(a.createdAt||0)};
   shown.sort(by[ui.sort]||by.name);
@@ -313,7 +317,7 @@ function render(){
     main.append(h("p",{class:"empty"},"Your cabinet is empty. These three are examples of how bottles will look; they disappear once you add your first."));
     const g=h("div",{class:"grid"});EXAMPLES.forEach(b=>g.append(card(b,true)));main.append(g);return;
   }
-  if(!shown.length){main.append(h("p",{class:"empty"},q?"No bottles match that search.":"No bottles in the cabinet yet. Your want list has "+wants.length+"."));return}
+  if(!shown.length){main.append(h("p",{class:"empty"},q?"No bottles match that search.":"No bottles on hand right now."+(gone.length?" Finished: "+gone.length+".":"")+(wants.length?" Want list: "+wants.length+".":"")));return}
   const groups=[...new Set([...TYPES,...shown.map(b=>b.type)])];
   for(const t of groups){const items=shown.filter(b=>b.type===t);if(!items.length)continue;
     const g=h("div",{class:"grid"});items.forEach(b=>g.append(card(b)));
@@ -330,7 +334,7 @@ function drawBuys(){const l=$("buy-list");l.textContent="";
     l.append(h("div",{class:"buy"},h("span",null,[p.date||"No date",p.store,num(p.qty,1)>1?num(p.qty,1)+" bottles":""].filter(Boolean).join(" · ")),h("em",null,money(num(p.price))),x))})}
 function setPreview(src){const i=$("shot-img");if(src){i.src=src;i.hidden=false;$("shot-text").textContent="Change photo"}else{i.removeAttribute("src");i.hidden=true;$("shot-text").textContent="Take or choose a photo"}}
 function openSheet(b,restored,want){
-  draft={id:b&&b.id||null,rating:b&&b.rating||0,purchases:(b&&b.purchases||[]).map(p=>({...p})),photoId:b&&b.photoId||null,createdAt:b&&b.createdAt||null,nomOrig:b&&b.nom||"",nomUnverified:!!(b&&b.nomUnverified),nameOrig:b&&b.name||"",typeOrig:b&&b.type||"",webPic:webPic(b)};
+  draft={id:b&&b.id||null,rating:b&&b.rating||0,purchases:(b&&b.purchases||[]).map(p=>({...p})),photoId:b&&b.photoId||null,createdAt:b&&b.createdAt||null,nomOrig:b&&b.nom||"",nomUnverified:!!(b&&b.nomUnverified),nameOrig:b&&b.name||"",typeOrig:b&&b.type||"",webPic:webPic(b),emptied:b&&b.emptied||0,lastEmptied:b&&b.lastEmptied||null};
   pendingBlob=null;if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null}
   $("sheet-title").textContent=draft.id?"Edit bottle":want?"Want it":"New bottle";
   $("f-name").value=b&&b.name||"";$("f-producer").value=b&&b.producer||"";$("f-type").value=b&&TYPES.includes(b.type)?b.type:(ui.type!=="All"&&TYPES.includes(ui.type)?ui.type:TYPES[0]);
@@ -343,6 +347,8 @@ function openSheet(b,restored,want){
     if(/^https:\/\//.test(b.photoSource||"")){const a=h("a",{href:b.photoSource,target:"_blank",rel:"noopener"},"Source");a.style.color="var(--accent)";sh.append(" ",a)}}
   $("err").textContent="";
   $("del").hidden=!draft.id;$("del").textContent="Delete bottle";delArmed=false;
+  $("empty").hidden=!(draft.id&&b&&!b.wanted&&num(b.onHand)>0);
+  $("empty-hint").textContent=draft.emptied?"Finished so far: "+draft.emptied+(draft.lastEmptied?", the last on "+draft.lastEmptied:"")+".":"";
   drawRate();drawBuys();$("sheet").hidden=false;$("sheet").scrollTop=0;document.body.style.overflow="hidden";
   if(!restored)$("cancel").focus();
 }
@@ -368,6 +374,9 @@ $("p-add").addEventListener("click",()=>{const price=num($("p-price").value,NaN)
   draft.purchases.push({id:Date.now().toString(36),date:$("p-date").value,store:$("p-store").value.trim(),price,qty});
   $("f-onhand").value=Math.round(num($("f-onhand").value))+qty;$("f-wanted").checked=false;$("p-price").value="";$("p-store").value="";$("p-qty").value=1;$("err").textContent="";drawBuys()});
 $("cancel").addEventListener("click",closeSheet);
+// Empty: one bottle of this is finished. Takes one off the count on hand, notes it, and saves; at zero the bottle moves to Finished.
+$("empty").addEventListener("click",()=>{if(!draft||saving)return;const n=Math.round(num($("f-onhand").value));if(n<1)return;
+  $("f-onhand").value=n-1;draft.emptied=(draft.emptied||0)+1;draft.lastEmptied=new Date().toLocaleDateString("en-CA");$("save").click()});
 $("add").addEventListener("click",()=>openSheet(null));
 $("want").addEventListener("click",()=>openSheet(null,false,true));
 
@@ -380,7 +389,7 @@ $("save").addEventListener("click",async()=>{
     let oldPhoto=null,photoId=draft.photoId;
     if(pendingBlob){const path=Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8)+".jpg";
       await api("/storage/v1/object/"+BUCKET+"/"+path,{method:"POST",headers:{"Content-Type":"image/jpeg"},body:pendingBlob});oldPhoto=photoId;photoId=path}
-    const row={name:f.name,producer:f.producer,type:f.type,age:f.age,abv:f.abv,on_hand:f.onHand,rating:draft.rating,notes:f.notes,photo_path:photoId||null,purchases:draft.purchases,wanted:f.wanted,nom:f.nom,nom_unverified:!!(f.nom&&draft.nomUnverified&&f.nom===draft.nomOrig),updated_at:new Date().toISOString()};
+    const row={name:f.name,producer:f.producer,type:f.type,age:f.age,abv:f.abv,on_hand:f.onHand,rating:draft.rating,notes:f.notes,photo_path:photoId||null,purchases:draft.purchases,wanted:f.wanted,nom:f.nom,nom_unverified:!!(f.nom&&draft.nomUnverified&&f.nom===draft.nomOrig),emptied:draft.emptied||0,last_emptied:draft.lastEmptied||null,updated_at:new Date().toISOString()};
     if(draft.id&&(f.name!==draft.nameOrig||f.type!==draft.typeOrig)){row.info_checked=false;row.photo_url=null;row.photo_source=null}
     if(draft.id)await api("/rest/v1/sc_bottles?id=eq."+draft.id,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(row)});
     else await api("/rest/v1/sc_bottles",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(row)});
@@ -422,7 +431,7 @@ function barRow(it){
   const side=h("div",{class:"acts"});
   const have=bottles.find(b=>norm(b.name)===norm(it.name));
   const done=text=>{side.className="done";side.textContent=text};
-  if(have)done(have.wanted?"On want list":"In cabinet");
+  if(have)done(have.wanted?"On want list":num(have.onHand)>0?"In cabinet":"Finished");
   else{
     const own=h("button",{class:"btn go",type:"button"},"Own it"),want=h("button",{class:"btn",type:"button"},"Want it");
     const add=async isOwn=>{own.disabled=want.disabled=true;
