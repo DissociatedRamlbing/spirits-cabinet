@@ -218,6 +218,7 @@ button.card:hover{border-color:var(--accent)}
 .hit{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
 .hit b{display:block;font-weight:600;line-height:1.25;overflow-wrap:anywhere}
 .hit small{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.hit .samebtn{display:block;margin-top:6px;padding:0;border:0;background:none;color:var(--accent);font-size:13px;font-weight:600;text-align:left;text-decoration:underline;cursor:pointer}
 .hit .acts{display:flex;gap:6px}
 .hit .btn{padding:8px 10px;font-size:14px;white-space:nowrap}
 .hit .done{font-size:13px;color:var(--accent);font-weight:600;text-align:right}
@@ -271,7 +272,7 @@ const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",ma
 const num=(v,d=0)=>{const n=parseFloat(String(v).replace(/[^0-9.]/g,""));return isFinite(n)?n:d};
 function h(tag,props,...kids){const e=document.createElement(tag);for(const k in props||{}){if(k==="class")e.className=props[k];else if(k in e)e[k]=props[k];else e.setAttribute(k,props[k])}for(const c of kids)if(c!=null)e.append(c);return e}
 
-const BUILD="b17";
+const BUILD="b18";
 const SB="https://fshrvjskhmxaacswnjax.supabase.co";
 const KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZzaHJ2anNraG14YWFjc3duamF4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1MjczMDYsImV4cCI6MjExMjEwMzMwNn0.3lcj948hBzt6yJ57_u0WLwyYz5Kj8D6jduBbp3TKH_Y";
 const BUCKET="spirits-photos",CACHE="spirits-cabinet-cache-v1";
@@ -393,7 +394,25 @@ async function shrink(file,max=1200){
 }
 $("f-photo").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;
   try{pendingBlob=await shrink(f);if(!pendingBlob)throw 0;if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=URL.createObjectURL(pendingBlob);setPreview(previewUrl)}
-  catch{pendingBlob=null;$("err").textContent="That photo couldn't be read. Try a JPEG or PNG."}});
+  catch{pendingBlob=null;$("err").textContent="That photo couldn't be read. Try a JPEG or PNG.";return}
+  if(!$("f-name").value.trim())autoFill(pendingBlob)}); // a bottle with no name yet: let the reader fill in the details
+// Reads the label in the photo and fills in whatever is still blank. Nothing you typed is overwritten, and nothing is saved until Save.
+async function autoFill(blob){
+  const d=draft,hint=$("shot-hint");hint.textContent="Reading the label to fill in the details.";
+  try{
+    const out=await barCall({image:{media_type:"image/jpeg",data:await b64(blob)},expect:1},barRun);
+    if(draft!==d)return;
+    if(out.code){hint.textContent=barError({code:out.code,cap:out.cap});return}
+    const it=(Array.isArray(out.bottles)?out.bottles:[]).filter(q=>q&&q.name).sort((p,q)=>Math.hypot((+p.x||0)-.5,(+p.y||0)-.5)-Math.hypot((+q.x||0)-.5,(+q.y||0)-.5))[0];
+    if(!it){hint.textContent="The label couldn't be read from this photo. Type the details in, or retake it closer with the label facing you.";return}
+    const put=(id,v)=>{if(v&&!$(id).value.trim())$(id).value=v};
+    put("f-name",it.name);put("f-producer",it.producer);put("f-age",it.age);
+    if(TYPES.includes(it.type)&&!d.typeTouched){$("f-type").value=it.type;nomVis()}
+    if($("f-type").value==="Tequila"&&it.nom&&!$("f-nom").value.trim()){$("f-nom").value=it.nom;d.nomOrig=it.nom;d.nomUnverified=true;$("nom-hint").textContent="From the label reader, not yet confirmed on the web."}
+    const twin=bottles.find(x=>x.id&&x.id!==d.id&&nameKey(x.name)===nameKey($("f-name").value));
+    hint.textContent="Details filled in from the photo. Check them before saving."+(twin?" You already have “"+twin.name+"”"+(twin.wanted?" on your want list.":" in your cabinet."):"");
+  }catch(err){if(draft===d)hint.textContent=barError(err)}
+}
 $("minus").addEventListener("click",()=>{$("f-onhand").value=Math.max(0,Math.round(num($("f-onhand").value))-1)});
 $("plus").addEventListener("click",()=>{$("f-onhand").value=Math.round(num($("f-onhand").value))+1});
 $("p-add").addEventListener("click",()=>{const price=num($("p-price").value,NaN);
@@ -449,13 +468,20 @@ function xPick(el){if(xSel)xSel.classList.remove("sel");xSel=el||null;if(xSel)xS
   $("x-menu").hidden=!xSel;$("x-form").hidden=true;$("x-name").value="";if(xSel)$("x-msg").textContent="Marked bottle selected (ringed on the photo). What do you want to do with it?"}
 function xDone(){if(xSel)xSel.remove();xSel=null;$("x-menu").hidden=true;barSummary()}
 // A bottle named for a mark: into the list (unless it is there already), and the mark goes.
-function xResolve(it){const k=norm(it.name);if(k&&!barNames.has(k)){barNames.add(k);$("bar-list").prepend(barRow(it))}xDone()}
+function xResolve(it){const k=nameKey(it.name);if(k&&!barNames.has(k)){barNames.add(k);$("bar-list").prepend(barRow(it))}xDone()}
 const START_MS=30000,POLL_MS=2500,POLL_TIMEOUT_MS=8000,MAX_MISSES=3;
 const POLL_DOWN_MS=5000; // how often to check while the connection is down
 let barDown=0; // readers whose checks are failing right now
 const PER=5,AGENTS=6; // bottles per reader, and how many readers work at once
 const SPLIT_AT=6,STRIPS=5,STRIP_EXTRA=.125,EDGE=.015; // from this many bottles the count is redone in strips; each strip is a fifth plus this share of a fifth on each side; a box this close to a cut edge is a sliced bottle
 const norm=t=>String(t||"").toLowerCase().replace(/[^a-z0-9]+/g,"");
+// Two wordings of one bottle should match: "WhistlePig Small Batch Rye 10 Year" and "WhistlePig Small Batch Rye Aged 10 Years".
+// So names are compared as sets of words, without accents, word order, or the filler words below.
+const FILLER=new Set("aged year years yr yrs yo old the whiskey whisky tequila".split(" "));
+const words=t=>[...new Set(String(t||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim().split(" ").filter(w=>w&&!FILLER.has(w)))];
+const nameKey=t=>words(t).sort().join(" ")||norm(t);
+// How alike two names are, 0 to 1: shared words over all words.
+const alike=(p,q)=>{const a=words(p),b=new Set(words(q)),both=a.filter(w=>b.has(w)).length,all=new Set([...a,...b]).size;return all?both/all:0};
 function barError(e){const c=e&&e.code;
   if(c==="daily_cap")return "Today's limit of "+(e.cap||"")+" bar pics is used up. It starts over at midnight UTC.";
   if(c==="busy")return "The reader is busy right now. Wait a minute, then take the picture again.";
@@ -484,9 +510,15 @@ function barRow(it){
     minus.addEventListener("click",()=>set(n-1));plus.addEventListener("click",()=>set(n+1));
     side.append(minus,h("span",null,num_,cap),plus);
   };
-  const have=bottles.find(x=>norm(x.name)===norm(it.name));
-  if(have&&have.id)counter(have.id,have.wanted?0:num(have.onHand),!!have.wanted);
+  const k=nameKey(it.name),have=bottles.find(x=>x.id&&nameKey(x.name)===k);
+  // Not the same words, but close: a bottle you may already have under a longer or shorter name. Asked, never assumed, because close names are often different bottles.
+  let near=null,best=.6;
+  if(!have)for(const x of bottles){if(!x.id)continue;const v=alike(x.name,it.name);if(v>=best){best=v;near=x}}
+  const text=h("div",null,h("b",null,it.name),h("small",null,sub));
+  if(have)counter(have.id,have.wanted?0:num(have.onHand),!!have.wanted);
   else{
+    if(near){const same=h("button",{class:"samebtn",type:"button"},"Same as “"+near.name+"”? Tap to use that one.");
+      same.addEventListener("click",()=>{same.remove();counter(near.id,near.wanted?0:num(near.onHand),!!near.wanted)});text.append(same)}
     const own=h("button",{class:"btn go",type:"button"},"Own it"),want=h("button",{class:"btn",type:"button"},"Want it");
     const add=async isOwn=>{own.disabled=want.disabled=true;
       try{const made=await api("/rest/v1/sc_bottles",{method:"POST",headers:{"Content-Type":"application/json",Prefer:"return=representation"},body:JSON.stringify({name:it.name,producer:it.producer||"",type:TYPES.includes(it.type)?it.type:"Other",age:it.age||"",on_hand:isOwn?1:0,wanted:!isOwn,nom:it.type==="Tequila"&&it.nom||"",nom_unverified:!!(it.type==="Tequila"&&it.nom)})});
@@ -496,7 +528,7 @@ function barRow(it){
       catch(e){own.disabled=want.disabled=false;fail(e)}};
     own.addEventListener("click",()=>add(true));want.addEventListener("click",()=>add(false));side.append(own,want);
   }
-  return h("div",{class:"hit"},h("div",null,h("b",null,it.name),h("small",null,sub)),side);
+  return h("div",{class:"hit"},text,side);
 }
 async function loadImg(file){const url=URL.createObjectURL(file),im=new Image();await new Promise((ok,no)=>{im.onload=ok;im.onerror=no;im.src=url});return im}
 // A JPEG of part of the photo: the area g ({x0,y0,x1,y1}, fractions of the photo) and, inside it, the strip from a to b across. At most max pixels on its long side.
@@ -685,7 +717,7 @@ $("bar-file").addEventListener("change",async e=>{
     const gw=g.x1-g.x0,gh=g.y1-g.y0,pct=(v,o,d)=>(Math.min(1,Math.max(0,(v-o)/d))*100)+"%";
     for(const u of unknown){const x=h("span",{class:"x"},"✕");x.setAttribute("aria-hidden","true");x.style.left=pct(u.x,g.x0,gw);x.style.top=pct(u.y,g.y0,gh);wrap.append(x)}
     barNames=new Set();
-    for(const it of found){const k=norm(it.name);if(!k||barNames.has(k))continue;barNames.add(k);list.append(barRow(it))}
+    for(const it of found){const k=nameKey(it.name);if(!k||barNames.has(k))continue;barNames.add(k);list.append(barRow(it))}
     barTail=failed?" "+failed+" of the "+total+" groups couldn't be read, so some bottles are missing. Take the picture again to retry.":"";
     barSummary();
   }catch(err){if(run===barRun)st.textContent=barError(err)}
@@ -721,6 +753,7 @@ for(const t of TYPES){$("f-type").append(h("option",{value:t},t));$("x-kind").ap
 $("q").addEventListener("input",e=>{ui.q=e.target.value;render()});
 $("sort").addEventListener("change",e=>{ui.sort=e.target.value;render()});
 $("f-type").addEventListener("change",nomVis);
+$("f-type").addEventListener("change",()=>{if(draft)draft.typeTouched=true});
 
 $("build").textContent=BUILD;
 try{const c=JSON.parse(localStorage.getItem(CACHE)||"null");if(Array.isArray(c))bottles=c}catch{}
